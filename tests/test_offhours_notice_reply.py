@@ -17,7 +17,7 @@ from src.offhours_todo.notice_reply import (
 from src.offhours_todo.scanner import UnansweredItem
 from src.offhours_todo.service import OffhoursTodoService
 
-_VALID = "收到你的消息，我已记入待办，恢复工作后会查看并回复，感谢理解～"
+_VALID = "你的消息收到，已记入待办，本人看到后会查看回复，感谢理解。"
 
 
 class _FakeLLM:
@@ -56,8 +56,8 @@ def test_valid_notice_passes_validation():
 
 
 def test_normalize_strips_model_wrappers():
-    assert normalize_notice_text("  “ 收到，已记入待办，恢复工作后回复，谢谢～” ") == (
-        "收到，已记入待办，恢复工作后回复，谢谢～"
+    assert normalize_notice_text("  “ 收到，已记入待办，本人看到后回复，谢谢～” ") == (
+        "收到，已记入待办，本人看到后回复，谢谢～"
     )
 
 
@@ -65,15 +65,15 @@ def test_normalize_strips_model_wrappers():
     "text",
     [
         "",                                                            # 空
-        "收到，已记入待办，恢复工作后回复，谢谢" * 5,                     # 过长
+        "收到，已记入待办，本人看到后回复，谢谢" * 5,                     # 过长
         "收到，已记入待办，明天上午回复，谢谢",                          # 具体时间
-        "收到，已记入待办，恢复工作后 3 小时内回复，谢谢",                # 数字时长
+        "收到，已记入待办，本人看到后 3 小时内回复，谢谢",                # 数字时长
         "收到，问题已处理完成，谢谢",                                    # 声称已处理
-        "收到，已记入待办，恢复工作后回复，请再发一遍资料，谢谢",          # 引导额外操作
-        "收到，已记入待办，恢复工作后回复，谢谢。另外记得打卡",            # 无关内容
+        "收到，已记入待办，本人看到后回复，请再发一遍资料，谢谢",          # 引导额外操作
+        "收到，已记入待办，本人看到后回复，谢谢。另外记得打卡",            # 无关内容
         "收到，[图片消息](mediaId=@lQLPJyHo-Z-v_DXNAzTNBgSwUj8)，谢谢",  # 媒体引用
         "你好，在吗？",                                                  # 方向完全不对
-        "收到，已记入待办，谢谢",                                        # 缺「恢复工作后」
+        "收到，已记入待办，谢谢",                                        # 缺「本人看到后」
     ],
 )
 def test_invalid_notice_is_rejected(text: str):
@@ -99,8 +99,8 @@ def test_llm_exception_falls_back_to_fixed_text():
     [
         "收到，已记入待办，明天上午回复，谢谢",
         "收到，问题已解决，谢谢",
-        "收到，已记入待办，恢复工作后回复，请补充订单号，谢谢",
-        "收到，已记入待办，恢复工作后回复，谢谢。顺便看下考勤",
+        "收到，已记入待办，本人看到后回复，请补充订单号，谢谢",
+        "收到，已记入待办，本人看到后回复，谢谢。顺便看下考勤",
     ],
 )
 def test_invalid_llm_output_never_reaches_sender(bad_text: str):

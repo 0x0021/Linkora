@@ -64,6 +64,20 @@ def test_validate_config_keys_ignores_known_lists():
     assert warnings == []
 
 
+def test_llm_blank_urls_fall_back_to_env(tmp_path, monkeypatch):
+    """config.yaml 里 URL 留空（YAML null）不得让 Pydantic 拒绝启动，应由 .env 兜底。"""
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        "llm:\n  base_url:\n  fallback_base_url:\nweb:\n  auth_enabled: false\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLM_BASE_URL", "https://env.example/v1")
+    monkeypatch.setenv("LLM_FALLBACK_BASE_URL", "https://env-fallback.example/v1")
+    config = load_config(str(cfg_path), validate=False)
+    assert config.llm.base_url == "https://env.example/v1"
+    assert config.llm.fallback_base_url == "https://env-fallback.example/v1"
+
+
 def test_poller_config_list_all_paging_defaults():
     """list-all 分页上限与窗口钳制默认值合理（可经 config 调，但应有 sane 默认）。"""
     from src.config import PollerConfig

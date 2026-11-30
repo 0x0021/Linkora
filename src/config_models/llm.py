@@ -6,7 +6,7 @@ P2-7 第 2 步（2026-10-27）自 ``src/config_models/__init__.py`` 外移。
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LlmAdvancedConfig(BaseModel):
@@ -130,6 +130,14 @@ class LlmConfig(BaseModel):
     secondary_fallback_model_pool: list[str] = Field(default_factory=list)
     secondary_fallback_api_key: str | None = None
     secondary_fallback_base_url: str = ""
+    # config.yaml 里写 `base_url:`（YAML null）/ Web 配置页留空都会解析成 None，
+    # 而 Pydantic 的 str 字段会直接拒绝 → 启动即 FATAL（2026-11-30 事故）。
+    # 统一归一成空串，交给 _apply_env_overrides 从 .env 兜底；显式填的值不受影响。
+    @field_validator("base_url", "fallback_base_url", "secondary_fallback_base_url", mode="before")
+    @classmethod
+    def _blank_url_as_empty(cls, value: object) -> object:
+        return "" if value is None else value
+
     # few-shot 本人语气样例（用于让数字分路口吻更像本人）
     few_shot_examples: list[dict] = Field(default_factory=list)
     # 主人沟通风格（数字分身口吻）：手动覆盖注入 system prompt；

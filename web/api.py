@@ -1323,6 +1323,8 @@ async def index(request: Request):
             **_read_bundle_manifest(),
             theme_v=v("css/theme.css"),
             motion_v=v("css/motion.css"),
+            # 根目录新增的响应式补丁样式不在 _auto_page_versions 扫描范围内，需显式登记
+            mobile_css_v=v("css/mobile.css"),
             override_v=v("css/bootstrap-override.css"),
             icons_css_v=v("css/icons.css"),
             icons_svg_v=v("icons/icons.svg"),

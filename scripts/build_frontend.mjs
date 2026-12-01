@@ -67,6 +67,8 @@ const CSS_ORDER = [
   'css/pages/summaries.css',
   'css/pages/guard.css',
   'css/motion.css',
+  // 移动端响应式修复：置于最后，确保覆盖前面各页的桌面端栅格/间距规则
+  'css/mobile.css',
 ];
 
 // 经典脚本（非 module）顺序；app.js 必须最后（window.X=X 桥接引用各 page 全局函数）。

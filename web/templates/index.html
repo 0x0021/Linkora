@@ -59,6 +59,8 @@
     <link rel="stylesheet" href="/static/css/pages/guard.css?v={{ guard_css_v }}" data-page-node-id="guard-page">
     <!-- 微交互与动效体系 -->
     <link rel="stylesheet" href="/static/css/motion.css?v={{ motion_v }}" data-page-node-id="2OCuOUvgUqePbzH0B4cJVR">
+    <!-- 移动端 / 响应式布局修复：必须最后加载，覆盖各页桌面端栅格规则 -->
+    <link rel="stylesheet" href="/static/css/mobile.css?v={{ mobile_css_v }}">
     {% endif %}
     {# F-H7：Chart.js(~205KB) 改为按需懒加载，首个含图表页面才动态注入，
        见 core/util.js::loadChart() 与各图表渲染函数顶部 await window.loadChart() #}

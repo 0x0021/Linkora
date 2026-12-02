@@ -6,6 +6,13 @@
     const mq = typeof window.matchMedia === 'function'
         ? window.matchMedia('(max-width: 480px)')
         : null;
+    const mdMq = typeof window.matchMedia === 'function'
+        ? window.matchMedia('(max-width: 768px)')
+        : { matches: false };
+    const MASTER_DETAIL = [
+        { root: '#page-messages .message-layout', item: '.conversation-item' },
+        { root: '#rag-tab-chunks .chunk-layout', item: '.chunk-doc-item' }
+    ];
     const HINT_SELECTOR = [
         '.page-header-desc',
         '.sub-hint',
@@ -105,7 +112,60 @@
         });
     }
 
+    /* 小屏主从布局：列表与明细不再对半分高，而是先列表、点击后整屏看明细。
+       返回按钮插进标题容器内部，保持 CSS 里 .main-panel-header > div:first-child 的换行规则。 */
+    function buildMasterDetail() {
+        MASTER_DETAIL.forEach((cfg) => {
+            const root = document.querySelector(cfg.root);
+            if (!root || root.classList.contains('mobile-master-detail')) return;
+            const detail = root.querySelector('.main-panel');
+            const header = detail && detail.querySelector('.main-panel-header');
+            if (!header) return;
+
+            root.classList.add('mobile-master-detail');
+            root.dataset.view = 'list';
+
+            const back = document.createElement('button');
+            back.type = 'button';
+            back.className = 'mobile-detail-back';
+            back.setAttribute('aria-label', '返回列表');
+            back.innerHTML = '<i class="fa-solid fa-arrow-left"></i> 返回';
+
+            const title = header.firstElementChild;
+            if (title && title.tagName === 'DIV') title.insertBefore(back, title.firstChild);
+            else header.insertBefore(back, header.firstChild);
+        });
+    }
+
+    function resetMasterDetail(root) {
+        if (root && root.dataset.view) root.dataset.view = 'list';
+    }
+
     document.addEventListener('click', (event) => {
+        const back = event.target.closest('.mobile-detail-back');
+        if (back) {
+            event.preventDefault();
+            event.stopPropagation();
+            resetMasterDetail(back.closest('.mobile-master-detail'));
+            return;
+        }
+
+        /* 切标签/切页面后回到列表视图，避免下次进入仍停在明细。 */
+        if (event.target.closest('.section-tab')) {
+            document.querySelectorAll('.mobile-master-detail').forEach(resetMasterDetail);
+        }
+
+        /* 只切视图，不拦截事件：原有 data-action 业务处理照常执行。 */
+        const master = event.target.closest('.mobile-master-detail');
+        if (master && master.dataset.view === 'list') {
+            const cfg = MASTER_DETAIL.find((c) => master.matches(c.root));
+            if (cfg && event.target.closest(cfg.item)) {
+                master.dataset.view = 'detail';
+                const body = master.querySelector('.main-panel-body');
+                if (body) body.scrollTop = 0;
+            }
+        }
+
         const info = event.target.closest('.mobile-info-toggle');
         if (info) {
             event.preventDefault();
@@ -139,14 +199,21 @@
         }
         if (!event.target.closest('.mobile-actions-more')) closeActionPanels();
 
-        if (event.target.closest('.nav-item, .mobile-nav-item')) closeHints();
+        if (event.target.closest('.nav-item, .mobile-nav-item')) {
+            closeHints();
+            document.querySelectorAll('.mobile-master-detail').forEach(resetMasterDetail);
+        }
     });
 
     function init() {
-        if (!mq.matches || document.documentElement.dataset.mobileUiReady === '1') return;
+        if (document.documentElement.dataset.mobileUiReady === '1') return;
         document.documentElement.dataset.mobileUiReady = '1';
-        buildActionMenu();
-        buildInfoToggle();
+        if (mq && mq.matches) {
+            buildActionMenu();
+            buildInfoToggle();
+        }
+        /* 主从切换覆盖到 768px：600px 宽的窄屏同样是对半分高，明细看不了。 */
+        if (mdMq.matches) buildMasterDetail();
     }
 
     window.initMobileExperience = init;

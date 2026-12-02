@@ -16,7 +16,8 @@
 /* 小屏专属控件在桌面端一律不渲染 */
 .mobile-nav,
 .mobile-info-toggle,
-.mobile-actions-more {
+.mobile-actions-more,
+.mobile-detail-back {
     display: none !important;
 }
 
@@ -195,6 +196,88 @@
         font-size: 0.8125rem;
     }
 
+    /* ── 主从布局：小屏先列表、点击后整屏看明细，不再对半分高 ─────────────
+       消息会话列表、知识库分块页都用 .two-col-layout；桌面端左右并排，
+       单列后两面板各占 50% 高，列表只能滚几行、明细 body 只剩几十像素。 */
+    .mobile-master-detail {
+        grid-template-rows: minmax(0, 1fr) !important;
+    }
+
+    .mobile-master-detail[data-view="list"] > .main-panel,
+    .mobile-master-detail[data-view="detail"] > .sidebar-panel {
+        display: none !important;
+    }
+
+    .mobile-master-detail > .sidebar-panel,
+    .mobile-master-detail > .main-panel {
+        height: 100%;
+        min-height: 0;
+        max-height: 100%;
+    }
+
+    .mobile-master-detail .sidebar-panel-body,
+    .mobile-master-detail .main-panel-body {
+        min-height: 0;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .mobile-detail-back {
+        display: inline-flex !important;
+        align-items: center;
+        gap: 0.375rem;
+        min-height: 40px;
+        margin-right: 0.5rem;
+        padding: 0 0.625rem;
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        background: var(--bg-surface);
+        color: var(--text-secondary);
+        font-size: 0.8125rem;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    .mobile-master-detail[data-view="list"] .mobile-detail-back {
+        display: none !important;
+    }
+
+    /* 明细视图进入专注模式：页面级标题/说明与明细标题重复，让位给内容。
+       header 里的搜索与低频按钮压成单行横滑，仍可点，但不再占两行。 */
+    .page:has(.mobile-master-detail[data-view="detail"]) > .page-header {
+        display: none !important;
+    }
+
+    .page.active .mobile-master-detail[data-view="detail"] .main-panel-header .header-actions {
+        flex: 0 0 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        gap: 0.375rem;
+    }
+
+    .page.active .mobile-master-detail[data-view="detail"] .main-panel-header .header-actions::-webkit-scrollbar {
+        display: none;
+    }
+
+    .page.active .mobile-master-detail[data-view="detail"] .main-panel-header .header-actions > * {
+        flex: 0 0 auto;
+    }
+
+    .page.active .mobile-master-detail[data-view="detail"] .main-panel-header .thread-search {
+        width: 140px;
+        flex: 0 0 140px;
+    }
+
+    .page.active .mobile-master-detail[data-view="detail"] .main-panel-header h3 {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     /* ── 消息页：面板头部的标题和按钮组分行 ─────────────────────────────── */
     .page.active .main-panel-header {
         flex-wrap: wrap;
@@ -218,6 +301,27 @@
     .page.active .conv-name,
     .page.active .conv-preview {
         min-width: 0;
+    }
+
+    /* 消息气泡：桌面 80% 上限 + 36px 头像在窄屏把正文挤成竖排 */
+    .message-thread {
+        padding: 0.875rem 0.75rem;
+    }
+
+    .page.active .chat-message {
+        max-width: 94%;
+        gap: 0.5rem;
+    }
+
+    .page.active .chat-message .chat-avatar {
+        width: 28px;
+        height: 28px;
+        flex: 0 0 28px;
+        font-size: 0.75rem;
+    }
+
+    .page.active .chat-message .chat-bubble {
+        padding: 0.5rem 0.625rem;
     }
 
     /* ── RAG 概览：5 张卡片改 2 列，面板由并排改堆叠 ─────────────────────── */

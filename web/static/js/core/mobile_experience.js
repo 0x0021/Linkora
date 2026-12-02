@@ -3,7 +3,9 @@
 (function () {
     'use strict';
 
-    const mq = window.matchMedia('(max-width: 480px)');
+    const mq = typeof window.matchMedia === 'function'
+        ? window.matchMedia('(max-width: 480px)')
+        : null;
     const HINT_SELECTOR = [
         '.page-header-desc',
         '.sub-hint',

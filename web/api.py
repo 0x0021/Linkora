@@ -1336,6 +1336,7 @@ async def index(request: Request):
             core_logger_js_v=v("js/core/logger.js"),
             core_util_js_v=v("js/core/util.js"),
             core_ui_js_v=v("js/core/ui.js"),
+            mobile_experience_js_v=v("js/core/mobile_experience.js"),
             core_app_js_v=v("js/core/app.js"),
             core_onboarding_js_v=v("js/core/onboarding.js"),
             theme_js_v=v("js/theme.js"),

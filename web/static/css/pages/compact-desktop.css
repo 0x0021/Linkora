@@ -1,0 +1,252 @@
+/* =========================================================
+   PC 端精简层（2026-12-02）
+   - 目的：做减法。去掉重复标题、装饰性徽标/渐变/脉冲、悬浮位移，
+     统一间距 / 字号 / 圆角 / 描边 / 对齐，突出数据与主操作。
+   - 作用域：仅 >=769px。移动端有独立修复层（mobile.css），不受影响。
+   - 依赖：无新依赖，只复用 variables.css 的 --space-* / --radius-* / --shadow-* 令牌。
+   - 位置：build_frontend.mjs CSS_ORDER 中位于 mobile.css 之前；
+     index.html dev 分支同步引用。
+   ========================================================= */
+@media (min-width: 769px) {
+    :root {
+        --radius-md: 10px;
+        --radius-lg: 12px;
+        --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    }
+
+    /* ── 侧栏：去渐变 / 阴影 / 指示条，压缩分组节奏 ── */
+    .sidebar {
+        background: var(--bg-surface);
+        box-shadow: none;
+    }
+
+    .sidebar .logo-icon {
+        border-radius: 8px;
+        box-shadow: none;
+    }
+
+    .nav-section {
+        margin-bottom: 0.75rem;
+    }
+
+    .nav-section-title {
+        font-size: 0.7rem;
+        padding: 0 var(--space-md);
+        margin-bottom: 0.25rem;
+        letter-spacing: 0.04em;
+    }
+
+    .sidebar .nav-item {
+        padding: 0.5rem 0.75rem;
+        margin: 0;
+        border-radius: 8px;
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .sidebar .nav-item::before,
+    .sidebar-status-icon .status-dot-pulse {
+        display: none;
+    }
+
+    .sidebar .nav-item:hover {
+        transform: none;
+    }
+
+    .sidebar .nav-item.active {
+        background: var(--brand-primary-light);
+    }
+
+    .sidebar-status-card {
+        background: transparent;
+        border: none;
+        padding: var(--space-xs) var(--space-sm);
+    }
+
+    .sidebar-status-icon {
+        background: var(--bg-subtle);
+        box-shadow: none;
+    }
+
+    /* 署名由两行压成一行，信息不丢，占用高度更小 */
+    .sidebar-attribution {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 var(--space-sm);
+    }
+
+    .sidebar-attribution-line {
+        white-space: nowrap;
+    }
+
+    /* ── 顶栏：平台切换是主操作，主题控件统一为同一组图标按钮 ── */
+    .topbar {
+        padding: 0 var(--space-xl);
+    }
+
+    .topbar-left,
+    .topbar-right {
+        gap: var(--space-md);
+    }
+
+    .topbar-right .theme-toggle {
+        width: 32px;
+        height: 32px;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        background: var(--bg-surface);
+    }
+
+    .platform-switcher {
+        background: var(--bg-subtle);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    .platform-btn.active,
+    .platform-btn.active:hover {
+        box-shadow: none;
+        transform: none;
+    }
+
+    .page-title {
+        font-size: 1rem;
+    }
+
+    /* ── 页面头：标题与顶栏重复，只保留一句说明作为内容引导 ── */
+    .page-header {
+        padding: 0 0 var(--space-lg);
+        margin-bottom: var(--space-lg);
+    }
+
+    .page-header-icon,
+    .page-header-title {
+        display: none;
+    }
+
+    .page-header-desc {
+        margin: 0;
+        font-size: 0.8125rem;
+        color: var(--text-secondary);
+    }
+
+    /* ── 内容区：统一留白与栅格节奏 ── */
+    .content-area {
+        padding: var(--space-xl);
+    }
+
+    .dashboard-grid {
+        gap: var(--space-md);
+        margin-bottom: var(--space-md);
+    }
+
+    #page-dashboard.active {
+        gap: var(--space-md);
+    }
+
+    /* ── 面板：统一描边 / 圆角 / 内边距，去渐变头与装饰线 ── */
+    .panel {
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-xs);
+    }
+
+    .panel-header {
+        padding: var(--space-sm) var(--space-lg);
+        background: transparent;
+    }
+
+    .panel-header h3 {
+        font-size: 0.8125rem;
+    }
+
+    .panel-body {
+        padding: var(--space-lg);
+    }
+
+    #panel-overview .panel-body {
+        padding: var(--space-sm) var(--space-md);
+    }
+
+    .dashboard-grid .panel:hover {
+        box-shadow: var(--shadow-xs);
+    }
+
+    .dashboard-grid .panel-header::after {
+        display: none;
+    }
+
+    /* 概览头部的 LIVE 胶囊与实时指示重复，状态已在状态胶囊流中展示 */
+    .ov-head-badge,
+    .ov-live,
+    .ov-panel::after {
+        display: none;
+    }
+
+    /* ── 统计卡：去渐变顶边与悬浮位移，靠数字层级建立阅读焦点 ── */
+    .stat-card::before {
+        display: none;
+    }
+
+    .stat-card:hover {
+        transform: none;
+    }
+
+    /* ── 按钮 / 表单 / 表格：统一控件高度与单元格呼吸 ── */
+    .btn {
+        min-height: 32px;
+        padding: var(--space-xs) var(--space-md);
+        border-radius: 8px;
+    }
+
+    .btn-sm {
+        min-height: 28px;
+        padding: 2px var(--space-sm);
+    }
+
+    .btn-lg {
+        min-height: 36px;
+        padding: var(--space-sm) var(--space-lg);
+    }
+
+    .form-control {
+        min-height: 32px;
+        padding: var(--space-xs) var(--space-sm);
+        border-radius: 8px;
+    }
+
+    .form-group {
+        margin-bottom: var(--space-md);
+    }
+
+    .data-table th,
+    .data-table td {
+        padding: var(--space-sm) var(--space-md);
+    }
+
+    .data-table th {
+        font-size: 0.75rem;
+        text-transform: none;
+        letter-spacing: 0;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    /* ── 标签页：统一为下划线式，弱化装饰性胶囊/阴影 ── */
+    .section-tab,
+    .rag-tab {
+        padding: var(--space-sm) var(--space-md);
+        font-size: 0.8125rem;
+        transition: color 0.15s ease;
+    }
+
+    #page-keywords > .section-tabs .section-tab,
+    #page-keywords > .section-tabs .section-tab:hover {
+        padding: var(--space-xs) var(--space-md);
+        border-radius: 8px;
+        box-shadow: none;
+        transform: none;
+    }
+
+    #page-keywords > .section-tabs .section-tab.active {
+        background: var(--brand-primary);
+        box-shadow: none;
+    }
+}

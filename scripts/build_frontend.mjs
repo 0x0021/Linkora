@@ -67,6 +67,8 @@ const CSS_ORDER = [
   'css/pages/summaries.css',
   'css/pages/guard.css',
   'css/motion.css',
+  // PC 端精简层：统一间距/字号/组件样式，去掉重复标题与装饰；仅 >=769px 生效
+  'css/pages/compact-desktop.css',
   // 移动端响应式修复：置于最后，确保覆盖前面各页的桌面端栅格/间距规则
   'css/mobile.css',
 ];

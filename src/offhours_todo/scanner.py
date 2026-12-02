@@ -5,12 +5,13 @@
 - **工作时间外**：工作日但在 work_start/work_end 之外、周末/休息日、显式节假日；
 - **本人尚未回复**：满足以下任一即为未回复：
   1. 该会话当前在平台侧有未读消息（钉钉 ``list-unread-conversations``）；
-  2. 该消息之后**没有本人真人回复**（``sender_id ∈ self_ids AND is_bot = 0``）。
-     AI 代发的回复（``is_bot = 1``）**不算**本人回复。
+  2. 该消息之后**没有本人真人回复**（``sender_id ∈ self_ids AND is_bot = 0``），
+     且**没有 AI 实质答复**（2026-12-02 坤哥明确：已给出可执行方案就算闭环）。
 
-两者是「或」关系：已读但只有 AI 回过、本人没亲自回的消息，依然要建待办——这是本
-功能最核心的场景。平台未读列表拿不到时（飞书/企微无此接口），退化为仅用口径 2，
-不阻断扫描。
+「AI 实质答复」指本账号 AI 代发（钉钉 ``messageAiSendFlag='DWS'``）的、带具体
+处理办法的消息；「已记入待办，稍后回复」这类自动回执不算答复。AI 只回过客套话
+也不算闭环，仍要给本人建待办。平台未读列表拿不到时（飞书/企微无此接口），
+退化为仅用口径 2，不阻断扫描。
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from src.config_models.system import UnrepliedTodoConfig
 from src.im_adapter.errors import IMAdapterError
 from src.offhours_todo.at_mention import is_group_at_me
+from src.offhours_todo.notice_reply import is_sender_notice_text
 from src.offhours_todo.worktime import (
     classify,
     is_within_lookback,
@@ -33,6 +35,7 @@ from src.offhours_todo.worktime import (
     resolve_tz,
 )
 from src.self_identity import collect_self_ids, collect_self_names
+from src.utils.media_text import strip_media_refs
 
 if TYPE_CHECKING:
     from src.platform.base import PlatformContext
@@ -332,6 +335,73 @@ def _recheck_conversation_replies(
         if since_ts is not None and ts <= since_ts:
             continue
         return True, ""
+    return False, ""
+
+
+def _is_ai_agent_message(msg: dict[str, Any]) -> bool:
+    """识别本账号 AI 代发 / 机器人消息（钉钉 DWS 代发带 messageAiSendFlag）。"""
+    ai_flag = str(msg.get("messageAiSendFlag") or "").strip()
+    send_type = str(msg.get("sendType") or "").strip().lower()
+    role = str(msg.get("role") or "").strip().lower()
+    return bool(ai_flag) or send_type in ("bot", "robot", "ai") or role == "assistant"
+
+
+def _is_substantive_ai_answer(content: str, cfg: UnrepliedTodoConfig) -> bool:
+    """AI 回话是否算「实质答复」：排除自动回执与纯客套/空媒体。
+
+    自动回执（``notice_reply.is_sender_notice_text``）只承诺「稍后回复」，不构成闭环；
+    其余 AI 代发内容视为已给出处理办法——知识库答复本身就是可执行方案。
+    """
+    text = strip_media_refs(content or "").strip()
+    if not text or is_sender_notice_text(text):
+        return False
+    if _is_ignored_message({"content": text}, cfg) == "trivial_reply":
+        return False
+    return True
+
+
+def _recheck_conversation_ai_answer(
+    adapter: Any, platform: str, chat_id: str, since: str,
+    self_ids: frozenset[str] | set[str], tz,
+    cfg: UnrepliedTodoConfig,
+) -> tuple[bool, str]:
+    """留言之后本账号 AI 是否已给出实质答复（2026-12-02 坤哥明确）。
+
+    与「本人真人回复」不同：AI 代发（``messageAiSendFlag='DWS'``）也算答复，但
+    「已记入待办，稍后回复」这类回执和「好的/收到」客套不算。单会话接口复核，
+    结果不完整时返回 False 让建单流程照旧（fail-open），不阻断真待办。
+    """
+    if platform != "dingtalk" or adapter is None or not chat_id:
+        return False, "unsupported_platform"
+    fn = getattr(adapter, "chat_message_list_conversation", None)
+    if not callable(fn):
+        return False, "no_conversation_api"
+    try:
+        data = fn(chat_id, since)
+    except (
+        IMAdapterError, OSError, ValueError, TypeError, RuntimeError,
+        KeyError, subprocess.SubprocessError,
+    ) as e:
+        logger.warning("[未回复待办] AI 答复复核失败（会话=%s）: %s", chat_id[:24], e)
+        return False, f"error: {e}"
+    if not isinstance(data, dict):
+        return False, "bad_result"
+    if not data.get("complete"):
+        return False, f"incomplete: {data.get('stop_reason') or 'unknown'}"
+
+    since_ts = parse_message_ts(since.replace(" ", "T"), tz)
+    for msg in data.get("messages") or []:
+        if not isinstance(msg, dict) or not _is_ai_agent_message(msg):
+            continue
+        sid = str(msg.get("senderId") or msg.get("senderOpenDingTalkId") or "").strip()
+        if not sid or sid not in self_ids:
+            continue
+        ts = parse_message_ts(str(msg.get("createTime") or "").replace(" ", "T"), tz)
+        if ts is None or (since_ts is not None and ts <= since_ts):
+            continue
+        content = str(msg.get("text") or msg.get("content") or "")
+        if _is_substantive_ai_answer(content, cfg):
+            return True, "AI已实质答复"
     return False, ""
 
 

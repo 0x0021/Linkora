@@ -846,6 +846,52 @@ def test_create_proceeds_when_conversation_recheck_finds_no_reply(tmp_path):
     adapter.chat_message_send.assert_called_once()
 
 
+def test_create_skipped_when_ai_already_gave_substantive_answer(tmp_path):
+    """AI 已给出可执行方案（VPN 地址 + 申请入口）→ 闭环，不建待办、不发回执。
+
+    2026-12-02 姚恒星那次：08:52 AI 已答复怎么连 VPN，08:56 仍建了「待回复」
+    待办并对外发回执。坤哥明确：告诉他用 VPN 和入口就算闭环，别再建待办。
+    """
+    store = _make_store(tmp_path)
+    adapter = _recheck_adapter([
+        {"senderId": "self-oid", "createTime": "2026-12-02 08:52:14", "text":
+         "是的，工时填报系统需要连公司内部网络。先连公司 VPN："
+         "office.i.rokae.com:5444，工作台 → OA审批 → 账号权限申请。",
+         "sendType": "user", "messageAiSendFlag": "DWS"},
+        {"senderId": "self-oid", "createTime": "2026-12-02 08:56:23", "text":
+         "收到，消息已记入待办，本人看到后会查看或回复，感谢理解。",
+         "sendType": "user", "messageAiSendFlag": "DWS"},
+    ])
+    ctx = SimpleNamespace(store=store, dws=adapter)
+    engine = SimpleNamespace(current_open_dingtalk_id="self-oid", current_user_id="uid")
+    cfg = UnrepliedTodoConfig(
+        enabled=True, notify_sender=True, notify_owner=False, owner_user_id="uid",
+        notice_max_age_hours=0, notice_only_when_offhours=False,
+    )
+    service = OffhoursTodoService(cfg, engine, {"dingtalk": ctx})
+    item = UnansweredItem(
+        platform="dingtalk", chat_id="chat-1", chat_name="姚恒星", chat_type="single",
+        msg_id="m1", sender_id="peer", sender_name="姚恒星",
+        content_preview="工时填报系统需要链接公司内部网络吗？出差了怎么打不开页面",
+        timestamp="2026-12-02T08:50:58", reason=REASON_OFF_HOURS,
+        dedupe_key="dingtalk:chat-1:m1",
+    )
+    store._offhours_todo_repo.upsert_unanswered(
+        platform="dingtalk", chat_id="chat-1", msg_id="m1",
+        dedupe_key="dingtalk:chat-1:m1", msg_timestamp="2026-12-02T08:50:58",
+    )
+
+    ok, kind, err = service._create_for_item(
+        item, ctx, {"self-oid"}, now=datetime(2026, 12, 2, 8, 56, tzinfo=TZ),
+    )
+
+    assert ok and kind == "already_replied" and not err
+    adapter.todo_task_create.assert_not_called()
+    adapter.chat_message_send.assert_not_called()
+    assert store._offhours_todo_repo.get_unanswered_by_key(
+        "dingtalk:chat-1:m1")["status"] == "replied_later"
+
+
 def test_create_proceeds_when_conversation_recheck_incomplete(tmp_path):
     """复核结果不完整（接口截断/失败）→ 保守放行建单，不能因探测失败漏掉真待办。
 
@@ -958,6 +1004,28 @@ def test_recheck_only_counts_own_human_replies():
     )
 
     assert replied is False and reason == ""
+
+
+def test_recheck_ai_answer_ignores_notice_and_other_sender():
+    """自动回执 / 别人发的 AI 话术都不算闭环，别把真待办吞掉。"""
+    from src.offhours_todo.scanner import _recheck_conversation_ai_answer
+
+    adapter = MagicMock()
+    adapter.chat_message_list_conversation.return_value = {
+        "messages": [
+            {"senderId": "self-oid", "createTime": "2026-12-02 08:56:23", "text":
+             "收到，消息已记入待办，本人看到后会查看或回复，感谢理解。",
+             "sendType": "user", "messageAiSendFlag": "DWS"},
+            {"senderId": "other-oid", "createTime": "2026-12-02 08:57:00", "text":
+             "按上边说明申请 vpn 就行", "sendType": "user", "messageAiSendFlag": "DWS"},
+        ],
+        "complete": True, "partial": False, "has_more": False, "stop_reason": "source_complete",
+    }
+    answered, _ = _recheck_conversation_ai_answer(
+        adapter, "dingtalk", "chat-1", "2026-12-02 08:51:58",
+        {"self-oid"}, TZ, UnrepliedTodoConfig(),
+    )
+    assert answered is False
 
 
 def test_recheck_detects_own_human_reply():

@@ -28,6 +28,7 @@ from src.offhours_todo.notice_reply import DEFAULT_SENDER_NOTICE_TEXT, generate_
 from src.offhours_todo.scanner import (
     ScanResult,
     UnansweredItem,
+    _recheck_conversation_ai_answer,
     _recheck_conversation_replies,
     _recheck_prior_own_reply,
     collect_platform_self_ids,
@@ -468,11 +469,13 @@ class OffhoursTodoService:
         self, item: UnansweredItem, ctx: "PlatformContext",
         self_ids: frozenset[str] | set[str],
     ) -> tuple[bool, str]:
-        """建单前单会话复核，两条已答复判据任一成立即取消建单：
+        """建单前单会话复核，三条已答复判据任一成立即取消建单：
 
         1. 留言**之后**有本人真人回复（2026-11-23 事故修复）；
         2. 留言**之前紧邻**一条本人真人回复，间隔不超过配置窗口（2026-11-25
-           事故修复：对方接续我的答复说「好的谢谢」「已提交」这类收尾）。
+           事故修复：对方接续我的答复说「好的谢谢」「已提交」这类收尾）；
+        3. 留言**之后**有本人账号 AI 代发的实质答复（2026-12-02：已告诉对方用 VPN
+           和申请入口，这件事就闭环了；纯回执/客套不算）。
 
         返回 ``(True, reason)`` = 确认已答复（不该建单）；``(False, reason)`` =
         确认未答复或无法判定（继续建单）。复核走**单会话**接口（实测
@@ -514,6 +517,16 @@ class OffhoursTodoService:
                 return True, prior_reason or "本人刚回复过"
             if not reason:
                 reason = prior_reason
+
+        # 2026-12-02：AI 已经给出可执行答案（如 VPN 地址 + 申请入口）即闭环。
+        # 「已记入待办，稍后回复」回执由 is_sender_notice_text 排除，不算答复。
+        ai_replied, ai_reason = _recheck_conversation_ai_answer(
+            adapter, item.platform, item.chat_id, since, self_ids, tz, self.cfg,
+        )
+        if ai_replied:
+            return True, ai_reason or "AI已实质答复"
+        if not reason:
+            reason = ai_reason
         return False, reason
 
     def _needs_action_by_intent(self, item: UnansweredItem) -> bool:
@@ -593,7 +606,8 @@ class OffhoursTodoService:
             )
             try:
                 repo.update_unanswered_status(
-                    item.dedupe_key, "replied_later", detail="单会话复核：本人已回复",
+                    item.dedupe_key, "replied_later",
+                    detail=f"单会话复核：{recheck_reason or '本人已回复'}",
                 )
             except (sqlite3.Error, ValueError) as e:
                 logger.debug("[未回复待办] 标记已回复失败 key=%s: %s", item.dedupe_key, e)

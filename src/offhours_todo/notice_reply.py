@@ -99,6 +99,16 @@ def validate_notice_text(text: str) -> str:
     return ""
 
 
+def is_sender_notice_text(text: str) -> bool:
+    """判断一段文本是否是本模块发出的「稍后回复」回执。
+
+    回执不是对留言的实质答复——它只承诺「本人看到后会查看或回复」。扫描器据此把
+    回执与真正的知识库答复分开：只有后者才算闭环，前者不能挡住待办。
+    """
+    cleaned = normalize_notice_text(text)
+    return bool(cleaned) and _NOTICE_SHAPE.fullmatch(cleaned) is not None
+
+
 def generate_notice_text(llm: Any) -> str:
     """调 LLM 生成回执；不可用 / 异常 / 校验不过一律返回空串（调用方回退固定文案）。"""
     if llm is None or not callable(getattr(llm, "chat", None)):

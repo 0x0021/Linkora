@@ -401,7 +401,7 @@ function switchPage(page) {
     // 切换页面时关闭移动端侧边栏
     closeSidebar();
     // 先更新 DOM，再更新状态变量，消除 currentPage 与 DOM 的不一致窗口
-    document.querySelectorAll('.nav-item').forEach(item => {
+    document.querySelectorAll('.nav-item, .mobile-nav-item').forEach(item => {
         const on = item.dataset.page === page;
         item.classList.toggle('active', on);
         // 可访问性：用 aria-current 标记当前导航项，便于屏幕阅读器识别（WCAG 4.1.2）

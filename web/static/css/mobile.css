@@ -13,6 +13,13 @@
    本文件在构建顺序中置于最后，仅覆盖小屏样式，不影响桌面端。
    ========================================================================== */
 
+/* 小屏专属控件在桌面端一律不渲染 */
+.mobile-nav,
+.mobile-info-toggle,
+.mobile-actions-more {
+    display: none !important;
+}
+
 @media (max-width: 768px) {
     /* ── 全局：切断 min-content 向上传导 ───────────────────────────────── */
     .app-layout,
@@ -159,8 +166,16 @@
         flex: 1 1 160px;
     }
 
+    .page-header-actions {
+        flex-direction: row;
+    }
+
     .page-header-actions .btn {
         flex: 0 1 auto;
+    }
+
+    .mobile-collapsed-empty {
+        display: none !important;
     }
 
     /* ── 分段标签：小屏换行铺满，不再溢出被裁 ───────────────────────────── */
@@ -427,6 +442,41 @@
         min-width: 0;
         max-width: 100%;
     }
+
+    /* ── 触控反馈：可点区域给足尺寸、按压态与清晰焦点 ──────────────────── */
+    .btn,
+    .nav-item,
+    .section-tab,
+    .rag-tab,
+    .settings-nav-item,
+    .platform-btn,
+    .theme-toggle,
+    .sidebar-toggle,
+    .mobile-nav-item,
+    .mobile-info-toggle,
+    .mobile-actions-toggle {
+        -webkit-tap-highlight-color: rgba(37, 99, 235, 0.18);
+        transition: transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .btn:active,
+    .nav-item:active,
+    .section-tab:active,
+    .rag-tab:active,
+    .settings-nav-item:active,
+    .platform-btn:active,
+    .theme-toggle:active,
+    .sidebar-toggle:active,
+    .mobile-nav-item:active,
+    .mobile-info-toggle:active,
+    .mobile-actions-toggle:active {
+        transform: scale(0.97);
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--brand-primary);
+        outline-offset: 2px;
+    }
 }
 
 @media (max-width: 480px) {
@@ -482,5 +532,170 @@
     .page-header-actions .search-box {
         flex: 1 1 100%;
         width: 100%;
+    }
+
+    /* ── 信息层级：辅助说明默认收起，点「说明」按需展开 ─────────────────── */
+    body:not(.mobile-hints-visible) .page.active :is(
+        .page-header-desc,
+        .sub-hint,
+        .form-tip,
+        .config-hint,
+        .io-desc,
+        .refresh-hint,
+        .sim-card-static-hint,
+        .sim-options-hint,
+        .ps-hint,
+        .guard-panel-hint,
+        .metrics-refresh-hint,
+        .summaries-refresh-hint,
+        .models-refresh-hint,
+        .form-help-text
+    ) {
+        display: none !important;
+    }
+
+    .mobile-info-toggle,
+    .mobile-actions-toggle {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        min-height: 40px;
+        padding: 0 0.75rem;
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        background: var(--bg-surface);
+        color: var(--text-secondary);
+        font-size: 0.8125rem;
+        line-height: 1;
+        white-space: nowrap;
+    }
+
+    body.mobile-hints-visible .mobile-info-toggle {
+        color: var(--brand-primary);
+        border-color: var(--brand-primary);
+        background: var(--brand-primary-light);
+    }
+
+    /* ── 低频操作：收进「更多」浮层，主操作保持醒目 ─────────────────────── */
+    .mobile-actions-more {
+        position: relative;
+        display: block !important;
+        flex: 0 0 auto;
+    }
+
+    .mobile-actions-panel {
+        position: absolute;
+        right: 0;
+        top: calc(100% + 0.375rem);
+        z-index: var(--z-dropdown);
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+        min-width: 160px;
+        padding: 0.375rem;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-md);
+    }
+
+    .mobile-actions-panel[hidden] {
+        display: none !important;
+    }
+
+    .mobile-actions-panel .btn,
+    .mobile-actions-panel label.btn {
+        width: 100%;
+        min-height: 40px;
+        justify-content: center;
+        margin: 0;
+    }
+
+    /* ── 底部快捷导航：4 个高频入口 + 1 个完整菜单 ─────────────────────── */
+    .mobile-nav {
+        display: grid !important;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: var(--z-topbar);
+        height: calc(58px + env(safe-area-inset-bottom, 0px));
+        padding: 0 0.25rem env(safe-area-inset-bottom, 0px);
+        background: var(--bg-surface);
+        border-top: 1px solid var(--border-color);
+        box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+    }
+
+    .mobile-nav-item {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.125rem;
+        min-width: 0;
+        height: 58px;
+        padding: 0.25rem 0;
+        border: 0;
+        background: transparent;
+        color: var(--text-tertiary);
+        font-size: 0.6875rem;
+        line-height: 1.1;
+        text-decoration: none;
+        cursor: pointer;
+    }
+
+    .mobile-nav-item i {
+        font-size: 1.0625rem;
+        line-height: 1;
+    }
+
+    .mobile-nav-item span {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .mobile-nav-item.active {
+        color: var(--brand-primary);
+        font-weight: 600;
+    }
+
+    .mobile-nav-item.active::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 50%;
+        width: 24px;
+        height: 3px;
+        border-radius: 0 0 3px 3px;
+        background: var(--brand-primary);
+        transform: translateX(-50%);
+    }
+
+    /* ── 顶栏与留白：去掉低频配色入口，为底导留出安全区 ─────────────────── */
+    .accent-picker {
+        display: none !important;
+    }
+
+    .content-area {
+        padding: 0.875rem 0.75rem calc(5rem + env(safe-area-inset-bottom, 0px));
+    }
+
+    .page-header {
+        gap: 0.5rem;
+        padding: 0.625rem 0 0.875rem;
+        margin-bottom: 0.875rem;
+    }
+
+    .page-header-icon {
+        width: 28px;
+        height: 28px;
+    }
+
+    .page-header-title {
+        font-size: 1.125rem;
     }
 }

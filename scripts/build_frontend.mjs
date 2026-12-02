@@ -111,6 +111,7 @@ const JS_ORDER = [
   'js/pages/cost_quality.js',
   'js/pages/logs.js',
   'js/pages/summaries.js',
+  'js/core/mobile_experience.js',
   'js/core/app.js',
   'js/core/onboarding.js',
   'js/pages/simulate.js',

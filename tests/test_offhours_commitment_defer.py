@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -73,14 +74,14 @@ def test_defer_when_offhours_and_todo_enabled():
     host = _host(_cfg())
     # 冻结"当前时刻"为工作时间外（18:30 与留言同属下班后）
     with patch("src.platform.runtime_llm_reply.datetime") as mock_dt:
-        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40)
+        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
         assert host._should_defer_to_offhours_todo(_msg()) is True
 
 
 def test_no_defer_when_todo_disabled():
     host = _host(_cfg(enabled=False))
     with patch("src.platform.runtime_llm_reply.datetime") as mock_dt:
-        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40)
+        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
         assert host._should_defer_to_offhours_todo(_msg()) is False
 
 
@@ -88,7 +89,7 @@ def test_no_defer_when_sender_not_notified():
     """待办不发回执时，抑制 AI 回复会让对方彻底收不到反馈——必须放行。"""
     host = _host(_cfg(notify_sender=False))
     with patch("src.platform.runtime_llm_reply.datetime") as mock_dt:
-        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40)
+        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
         assert host._should_defer_to_offhours_todo(_msg()) is False
 
 
@@ -96,21 +97,21 @@ def test_no_defer_when_owner_back_at_work():
     """主人已回工位：待办回执因 notice_only_when_offhours 不发，AI 回复不能消失。"""
     host = _host(_cfg())
     with patch("src.platform.runtime_llm_reply.datetime") as mock_dt:
-        mock_dt.now.return_value = datetime(2026, 12, 3, 10, 30)
+        mock_dt.now.return_value = datetime(2026, 12, 3, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
         assert host._should_defer_to_offhours_todo(_msg()) is False
 
 
 def test_no_defer_for_group_chat():
     host = _host(_cfg())
     with patch("src.platform.runtime_llm_reply.datetime") as mock_dt:
-        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40)
+        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
         assert host._should_defer_to_offhours_todo(_msg(chat_type="group")) is False
 
 
 def test_no_defer_when_message_sent_in_worktime():
     host = _host(_cfg())
     with patch("src.platform.runtime_llm_reply.datetime") as mock_dt:
-        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40)
+        mock_dt.now.return_value = datetime(2026, 12, 2, 18, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
         msg = _msg(ts=datetime(2026, 12, 2, 14, 0))
         assert host._should_defer_to_offhours_todo(msg) is False
 

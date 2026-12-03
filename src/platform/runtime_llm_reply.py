@@ -10,6 +10,7 @@ from src.config import resolve_poller_config  # P1-3：多平台读侧按平台�
 import logging
 
 from src.im_adapter.errors import IMAdapterError
+from src.utils.reply_commitment import is_commitment_reply
 
 
 logger = logging.getLogger("src.platform.runtime")
@@ -69,8 +70,59 @@ class LLMReplyMixin(EngineMixinBase):
                 logger.info("[去重] 工具自回复后已标记用户消息为已处理: %s", msg_key[:30])
         except Exception as de:
             logger.warning("[去重] 工具自回复标记失败: %s", de)
+    def _should_defer_to_offhours_todo(self, message: Message) -> bool:
+        """工作时间外的「承诺式」回复是否应让位给待办回执（2026-12-02 重复回执事故）。
+
+        事故：对方下班后留言要人办事，主链路先回「收到，明天我处理下架。」，
+        15 分钟后待办系统又发「你的消息收到，已记入待办…」——两条意思一样，
+        且第一条还是替主人接活 + 时间承诺。此时应该只留待办回执。
+
+        仅当以下条件同时成立才让位（任一不成立照常回复，避免误伤）：
+        - 未回复待办总开关开、且建单后会给对方发回执（notify_sender）；
+        - 当前仍处于工作时间外（回执本身也有 notice_only_when_offhours 闸门，
+          主人已回工位时它不发回执，此时更不能让 AI 回复消失）；
+        - 消息是真人单聊留言（群聊待办有 @ 门控、系统消息本就不建单）；
+        - 消息落在该功能的工作时段之外。
+        """
+        cfg = getattr(self.config, "unreplied_todo", None)
+        if cfg is None or not getattr(cfg, "enabled", False):
+            return False
+        if not getattr(cfg, "notify_sender", False):
+            return False
+        if getattr(message, "chat_type", "") not in ("single", "1", ""):
+            return False
+        if getattr(message, "msg_type", "") not in ("text", ""):
+            return False
+        try:
+            from src.offhours_todo.worktime import classify, resolve_tz
+            tz = resolve_tz(getattr(cfg, "timezone", "Asia/Shanghai"))
+            now_reason = classify(datetime.now(tz), cfg)
+            msg_ts = message.timestamp
+            if msg_ts is None:
+                return False
+            # 消息时间可能是 naive（按配置时区解释）或 aware（归一到配置时区）
+            if msg_ts.tzinfo is None:
+                msg_reason = classify(msg_ts.replace(tzinfo=tz), cfg)
+            else:
+                msg_reason = classify(msg_ts, cfg)
+            return bool(now_reason and msg_reason)
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            logger.warning("[待办让位] 工作时段判定失败，保守照常回复: %s", e)
+            return False
+
     def _deliver_llm_reply(self, message: Message, reply_text, history) -> None:
-        """LLM 文本回复的出站分支：内部确认拦截 → 低置信转人工 → 引文页脚 → 发送+记忆。"""
+        """LLM 文本回复的出站分支：待办让位 → 内部确认 → 低置信转人工 → 引文页脚 → 发送+记忆。"""
+        # 2026-12-02 重复回执事故：工作时间外 + 待办会给对方回执时，
+        # 承诺式回复（「收到，明天我处理X」）与待办回执语义重复且越权接活，
+        # 抑制发送，把反馈权交给待办回执。求答案类回复不在此列，照常发送。
+        if (is_commitment_reply(reply_text.text)
+                and self._should_defer_to_offhours_todo(message)):
+            logger.info(
+                "[待办让位] 承诺式回复交由待办回执，跳过发送（来自 %s）: %s",
+                getattr(message, "sender_name", "") or "", reply_text.text[:60],
+            )
+            self._record_gate_decision(message, "工作时间外承诺式回复让位待办回执")
+            return
         if self._is_internal_confirmation(reply_text.text):
             logger.info("[内部确认] LLM 回复为纯内部确认，跳过发送: %s", reply_text.text[:40])
             return

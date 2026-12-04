@@ -422,6 +422,60 @@ _RE_TOOL_CALL_XML = _re.compile(
 #: 违反「【对话摘要】YYYY-MM-DD」输出规范且污染 Web 摘要卡片。落库前整行剥离。
 _RE_MATERIAL_DATE_SEP = _re.compile(r'^\s*=+\s*\d{4}-\d{2}-\d{2}\s*=+\s*$', _re.MULTILINE)
 
+#: ── 历史消息时间/发言人前缀回声（2026-12-04 截图实踩）─────────────────────
+#: prompt_builder 给历史 user 消息加的头部形如「[今天 11:45] 肖邦：」，
+#: system prompt 里也用同一格式举例说明「谁在什么时候说了什么」。弱模型会
+#: 把这行连同原话整段复制进回复开头，再接自己的回答（截图里两者还黏在一起）。
+#: 该头部是**内部上下文格式**，正常对外回复绝不会以它开头，故命中即剥。
+_RE_HISTORY_ECHO_HEADER = _re.compile(
+    r'^\[(?:今天|昨天|前天|\d{1,2}-\d{1,2})\s+\d{1,2}:\d{2}\]\s*[^：:\n]{1,40}[：:]\s*'
+)
+
+#: 无 incoming_text 时用的兜底答案起点：只在回声头部之后找这些高置信开场白，
+#: 且要求前面至少 12 字符（避免把正常短句里的「可以」之类误当边界）。
+_RE_ECHO_ANSWER_START = _re.compile(
+    r'好的[，,\s]|您好|你好[，,\s]|收到[，,\s]|请问|关于您|针对您'
+    r'|我帮您|我帮你|我来看看|我查一下|以下是|下面为|抱歉[，,\s]'
+)
+
+
+def _strip_echoed_history_line(reply: str, incoming_text: str = "") -> str:
+    """剥掉模型复述的「[今天 HH:MM] 姓名：原话」前缀，保留其后的真实回答。
+
+    优先用本轮 ``incoming_text`` 做**逐字匹配**（本仓 sanitize_reply 的主调用
+    链由 process_message 透传），命中即精确切除；历史版本被截断时按最长公共
+    前缀切除。没有 incoming 的旁路（工具 / 草稿）才退到高置信开场白启发式。
+    """
+    cleaned = reply
+    for _ in range(5):  # 最多剥 5 条回声历史，防恶意长串
+        m = _RE_HISTORY_ECHO_HEADER.match(cleaned)
+        if not m:
+            break
+        body = cleaned[m.end():]
+        if not body:
+            return ""
+        cut = 0
+        if incoming_text:
+            cand = incoming_text.strip()
+            if len(cand) >= 8 and body.startswith(cand):
+                cut = len(cand)
+            else:
+                # 历史片段被 _truncate_long_message 截短时仍按公共前缀剥
+                for a, b in zip(body, cand, strict=False):
+                    if a != b:
+                        break
+                    cut += 1
+                if cut < 12:
+                    cut = 0
+        if not cut:
+            hit = _RE_ECHO_ANSWER_START.search(body, 12, min(len(body), 400))
+            cut = hit.start() if hit else 0
+        if not cut:
+            # 只有头部是确定非法的：至少把头部剥掉，不留发言人/时间前缀
+            return body.lstrip()
+        cleaned = body[cut:].lstrip()
+    return cleaned
+
 
 #: ── 流程词敏感检测正则 ──────────────────────────────────────────────────
 #: 当 kb_context 中不包含这些词但 reply 中出现时，说明模型在编造知识库中不存在的
@@ -541,6 +595,7 @@ def sanitize_reply(
     kb_context: str = "",
     rag_empty: bool = False,
     hide_citation: bool = False,
+    incoming_text: str = "",
 ) -> str:
     """清除 LLM 回复中的推理痕迹与系统提示词泄漏。
 
@@ -598,6 +653,17 @@ def sanitize_reply(
 
     original = reply
     cleaned = reply
+
+    # 0.0) ★ 历史消息「[今天 HH:MM] 姓名：原话」整段回声（2026-12-04 截图）
+    #      必须在推理/复述类清洗之前：回声里常含「用户…」「我需要…」等词，
+    #      先剥回声才能避免后续正则把真实回答一起吃掉。
+    _before_echo = cleaned
+    cleaned = _strip_echoed_history_line(cleaned, incoming_text)
+    if cleaned != _before_echo:
+        logger.warning(
+            "[sanitize] 已剥离历史消息格式回声: %d -> %d 字符",
+            len(_before_echo), len(cleaned),
+        )
 
     # 0) ★ 剥离回复开头的「用户询问{问题}。」问题复述前缀
     #    模型常把 user query 改写后当回复开头（如 "用户询问公司VPN如何申请。"），
@@ -879,8 +945,14 @@ def enforce_brevity(agent: Any, reply: str) -> str:
             getattr(getattr(agent.config, "advanced", None), "citation_hide_generated", True)
             if hasattr(getattr(agent, "config", None), "advanced") else True
         )
+    # 本轮收到的原文：供清洗层**逐字**识别「模型把历史消息连原话复述进回复」，
+    # 避免用启发式猜引文边界（2026-12-04 截图事故）。
+    incoming_text = getattr(agent, "_last_incoming_text", "") if agent is not None else ""
+    if not isinstance(incoming_text, str):
+        incoming_text = ""
     reply = sanitize_reply(
-        reply, kb_context=kb_context, rag_empty=rag_empty, hide_citation=hide_citation
+        reply, kb_context=kb_context, rag_empty=rag_empty, hide_citation=hide_citation,
+        incoming_text=incoming_text,
     )
     adv = None
     if agent is not None and hasattr(agent, "config"):

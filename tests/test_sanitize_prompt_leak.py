@@ -1450,6 +1450,58 @@ class TestGroundedAnswerNotFabrication:
         assert "78%" not in result2, f"相关度分数未剥离: {result2!r}"
 
 
+class TestSanitizeHistoryMessageEcho:
+    """★ 2026-12-04 群聊截图：模型把历史消息头部 + 用户原话整段复述进回复。
+
+    截图原文（回复首段）：
+      「[今天 11:45] 肖邦：老师，能帮我开下 confluence 里面各种轮式人形相关的
+        空间的权限吗？我想看下文件还有需求类的东西好的，您希望查看哪些具体的文件？…」
+    时间/发言人前缀是 prompt_builder 给历史消息加的内部格式，system prompt 里
+    也用同款举例；弱模型照抄后与真实回答黏在一起，必须以代码层硬兜底剥掉。
+    """
+
+    INCOMING = (
+        "老师，能帮我开下 confluence 里面各种轮式人形相关的空间的权限吗？"
+        "我想看下文件还有需求类的东西"
+    )
+    ANSWER = "好的，您希望查看哪些具体的文件？请提供文件路径或名称。"
+
+    def test_exact_screenshot_echo_stripped_with_incoming(self):
+        reply = f"[今天 11:45] 肖邦：{self.INCOMING}{self.ANSWER}"
+        out = sanitize_reply(reply, incoming_text=self.INCOMING)
+        assert out == self.ANSWER
+        assert "肖邦" not in out and "今天" not in out
+
+    def test_echo_with_whitespace_and_newline(self):
+        reply = f"[今天 11:45] 肖邦：{self.INCOMING}\n\n{self.ANSWER}"
+        out = sanitize_reply(reply, incoming_text=self.INCOMING)
+        assert out == self.ANSWER
+
+    def test_truncated_echo_stripped_by_common_prefix(self):
+        # 历史版本被 _truncate_long_message 截短时，按最长公共前缀剥
+        echo = self.INCOMING[:30]
+        reply = f"[昨天 09:12] 张三：{echo}{self.ANSWER}"
+        out = sanitize_reply(reply, incoming_text=self.INCOMING)
+        assert out == self.ANSWER
+
+    def test_no_incoming_falls_back_to_answer_opener(self):
+        reply = f"[今天 11:45] 肖邦：{self.INCOMING}{self.ANSWER}"
+        out = sanitize_reply(reply)
+        assert out == self.ANSWER
+
+    def test_history_header_alone_removed(self):
+        out = sanitize_reply("[今天 11:45] 肖邦：")
+        assert out == ""
+
+    def test_normal_reply_with_timestamp_inside_preserved(self):
+        normal = "这条记录写的是 [今天 11:45] 肖邦：的需求，我已经记下了。"
+        assert sanitize_reply(normal, incoming_text=self.INCOMING) == normal
+
+    def test_reply_not_starting_with_history_header_untouched(self):
+        normal = "肖邦：老师，能帮我开下 confluence 空间的权限吗？"
+        assert sanitize_reply(normal, incoming_text=normal) == normal
+
+
 class TestStripMaterialDateSeparator:
     """strip_internal_artifacts 应剥离 LLM 回显的素材分段分隔线。
 

@@ -140,6 +140,9 @@ def process_message(
     agent._last_kb_hit = False
     agent._last_rag_empty = False
     agent._last_kb_relevant_knowledge = ""
+    # 本轮原文透传给清洗层：逐字识别「模型把历史消息头部+原话复述进回复」
+    # （2026-12-04 群聊截图事故），不靠启发式猜引文在哪里结束。
+    agent._last_incoming_text = message.content if isinstance(message.content, str) else ""
 
     stream_supported = detect_stream_support(agent, enable_stream)
 

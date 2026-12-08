@@ -113,7 +113,7 @@ dev = [
 # 识别验证（见 2026-11-19 工作日志），确认无回归。
 constraint-dependencies = [
     "annotated-doc==0.0.7",
-    "filelock==4.2.12",
+    "filelock==4.3.0",
     "fsspec==2026.9.0",
     "onnxruntime==1.32.0",
     "tqdm==4.70.1",

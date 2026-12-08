@@ -6,7 +6,7 @@
 PyYAML==6.0.4
 pydantic==2.14.4
 python-dotenv==1.2.4
-platformdirs==4.14.8
+platformdirs==4.14.9
 
 # ---- LLM / 嵌入模型 ----
 # openai / sentence-transformers / huggingface_hub 保持 2.x / 5.x / 1.x：
@@ -21,8 +21,8 @@ huggingface_hub==1.33.0
 tokenizers==0.23.3
 
 # ---- Web 服务 ----
-fastapi==0.165.0
-uvicorn==0.54.0
+fastapi==0.165.1
+uvicorn==0.55.0
 pyjwt==2.15.1
 jinja2==3.1.6
 python-multipart==0.0.34
@@ -41,7 +41,7 @@ httpx==0.29.0
 # 使所有走 SSRF 钉 IP 的工具崩溃（见 issue #46）。
 urllib3==2.8.0
 jieba==0.42.1
-regex==2026.11.25
+regex==2026.12.2
 rapidocr-onnxruntime==1.4.4
 # opencv-python：RapidOCR 的传递依赖，图片缩放（cv2.resize）底层实现。
 # 钉在 5.1.0.95：5.0.0.93 / 4.14.x 的 KleidiCV resize 在 ARM64 macOS 上，
@@ -83,10 +83,10 @@ msgpack==1.2.4
 # （两份锁历史漂移：requirements.lock 已 4.1.1、uv.lock 仍 2.9.2）。
 # 项目只用 html.parser + 基础 select，不依赖 4.0 改变语义的 <template>/<iframe>
 # 边界行为，无破坏性影响。
-soupsieve==4.1.3
+soupsieve==4.1.4
 # opentelemetry-api 是 fastapi 的传递依赖，uv.lock 停在 1.45.1，命中
 # Dependabot #52（traceparent 解析二次时间复杂度 DoS），钉到修复版 1.45.2。
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
 
 # ---- 测试（构建二进制时不会被打包，仅在开发/CI 安装）----
 pytest==9.2.0

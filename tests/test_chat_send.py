@@ -111,6 +111,19 @@ def test_image_with_file_path_degrades_to_file_message():
     dws.media_upload.assert_not_called()
 
 
+def test_send_uses_official_idempotency_key_flag():
+    """dws v1.0.72 起 send 的幂等键正式 flag 为 --idempotency-key。
+
+    回归锁：--uuid 在 chat message send 下已降级为隐藏兼容别名（官方 help 不再列出，
+    底层仍映射到 uuid 字段）。改用正式名以防别名未来移除导致整条发送链路失败。
+    """
+    dws = _adapter()
+    dws.chat_message_send(group="oc_x", text="hi", uuid="u1")
+    a = _sent_args(dws)
+    assert a[a.index("--idempotency-key") + 1] == "u1"
+    assert "--uuid" not in a
+
+
 def test_update_uses_edit_command():
     """dws 已移除 `chat message update` → 必须改用 `chat message edit --message-id`。
 

@@ -811,7 +811,10 @@ class DwsAdapterChatMixin(DwsAdapterBase):
         if at_open_dingtalk_ids:
             args.extend(["--at-open-dingtalk-ids", at_open_dingtalk_ids])
         if uuid:
-            args.extend(["--uuid", uuid])
+            # dws v1.0.72 起幂等键正式 flag 为 --idempotency-key；--uuid 降级为
+            # 隐藏兼容别名（help 已不列出，底层同样映射到 uuid 字段），改用正式名
+            # 以防别名未来移除。chat message reply / ding 仍以 --uuid 为正式名。
+            args.extend(["--idempotency-key", uuid])
         if ai_tag:
             args.append("--ai-tag")
 
@@ -896,7 +899,8 @@ class DwsAdapterChatMixin(DwsAdapterBase):
         elif media_id:
             args.extend(["--msg-type", "image", "--media-id", media_id])
         if uuid:
-            args.extend(["--uuid", uuid])
+            # 与 chat_message_send 一致：v1.0.72 起正式名为 --idempotency-key
+            args.extend(["--idempotency-key", uuid])
         if self.ai_tag_default:
             args.append("--ai-tag")
         logger.debug("[DWS] 话题回复: dws %s", " ".join(args))

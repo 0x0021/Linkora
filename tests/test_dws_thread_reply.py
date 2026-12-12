@@ -134,6 +134,9 @@ def test_thread_id_routes_to_thread_reply():
     # --conversation-id 传 Thread 子会话 openConvThreadId（不是父群 id）
     assert cmd[cmd.index("--conversation-id") + 1] == "ctc_abc"
     assert cmd[cmd.index("--content") + 1] == "收到"
+    # dws v1.0.72 起幂等键正式名为 --idempotency-key（--uuid 仅为隐藏别名）
+    assert cmd[cmd.index("--idempotency-key") + 1] == "u1"
+    assert "--uuid" not in cmd
     # 话题回复不产生引用气泡：不应带 ref-msg-id / ref-sender
     assert "--ref-msg-id" not in cmd
     assert "--ref-sender" not in cmd

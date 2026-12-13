@@ -34,6 +34,18 @@ def mask_oid(oid: str, visible_prefix: int = 2, visible_suffix: int = 2) -> str:
     return f"{oid[:visible_prefix]}***{oid[-visible_suffix:]}"
 
 
+def mask_name(name: str) -> str:
+    """脱敏中文/英文姓名：保留姓氏（首字符），其余以 * 代替（CWE-532）。
+
+    - "张三" → "张*"
+    - "欧阳娜娜" → "欧***"（复姓按首字处理，脱敏优先）
+    - "John Smith" → "J*********"
+    """
+    if not name:
+        return "-"
+    return name[0] + "*" * (len(name) - 1)
+
+
 def mask_token(token: str, visible_chars: int = 4) -> str:
     """脱敏 API Token：仅显示前 4 位。
 

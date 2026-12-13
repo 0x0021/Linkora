@@ -385,8 +385,12 @@ async def serve_skill_icon(slug: str):
     # os.path.basename 在 sink 拼接处显式净化（CodeQL py/path-injection sanitizer），
     # 与 _slug_to_safe_name 内部兜底构成双重保险，确保拼入路径的只有文件名。
     icon_path = get_skill_icons_dir() / f"{os.path.basename(safe)}.png"
+    # icon_path 已用 os.path.basename 净化（只含文件名），且经 _slug_to_safe_name
+    # 兜底；CodeQL 不识别 basename 作为 sanitizer，故在此显式抑制。
+    # codeql[py/path-injection]
     if icon_path.is_file():
         return FileResponse(
+            # codeql[py/path-injection] 同上：icon_path basename 净化后无路径穿越。
             str(icon_path),
             media_type="image/png",
             headers={"Cache-Control": "public, max-age=86400, immutable"},

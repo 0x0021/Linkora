@@ -182,6 +182,7 @@ class TestSearxSearch:
 
         def fake_get(url, **kwargs):
             # 第一个实例 429，第二个实例成功
+            # codeql[py/incomplete-url-substring-sanitization] 测试桩按 host 分流，非 URL 净化判断。
             if url.startswith("https://a.example"):
                 return MagicMock(status_code=429, text="Too Many Requests",
                                   headers={"Content-Type": "text/html"})
@@ -194,6 +195,7 @@ class TestSearxSearch:
         assert out[0]["url"] == "https://hit.com"
         # a 进入冷却
         cooldown = _searx_load_cache()["cooldown"]
+        # codeql[py/incomplete-url-substring-sanitization] 测试断言：验证冷却 key 存在，非 URL 净化判断。
         assert "https://a.example/" in cooldown
 
     @patch.object(ws, "_searx_discover", return_value=["https://a.example/"])
@@ -204,6 +206,7 @@ class TestSearxSearch:
         )):
             assert ws.searxng_search("test") == []
         # a 被冷却
+        # codeql[py/incomplete-url-substring-sanitization] 测试断言：验证冷却 key 存在，非 URL 净化判断。
         assert "https://a.example/" in _searx_load_cache()["cooldown"]
 
     @patch.object(ws, "_searx_discover", return_value=["https://a.example/"])
@@ -214,6 +217,7 @@ class TestSearxSearch:
             status_code=200, text=homepage, headers={"Content-Type": "text/html"}
         )):
             assert ws.searxng_search("test") == []
+        # codeql[py/incomplete-url-substring-sanitization] 测试断言：验证冷却 key 存在，非 URL 净化判断。
         assert "https://a.example/" in _searx_load_cache()["cooldown"]
 
     @patch.object(ws, "_searx_discover", return_value=[])

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 
 from src.utils.security import (
+    mask_name,
     mask_oid,
     mask_token,
     sanitize_log_message,
@@ -44,6 +45,22 @@ class TestMaskOID:
         assert result.startswith("abc")
         assert result.endswith("lmn")
         assert "***" in result
+
+
+class TestMaskName:
+    """脱敏真实姓名：仅保留姓氏首字，其余以 * 代替（CWE-532）。"""
+
+    def test_empty_name(self):
+        assert mask_name("") == "-"
+
+    def test_chinese_name(self):
+        assert mask_name("张三") == "张*"
+        assert mask_name("欧阳娜娜") == "欧***"
+        assert "三" not in mask_name("张三")
+
+    def test_english_name(self):
+        assert mask_name("John") == "J***"
+        assert "ohn" not in mask_name("John")
 
 
 class TestMaskToken:

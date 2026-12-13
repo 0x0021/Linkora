@@ -103,7 +103,10 @@ class TestFewShotDiversity(unittest.TestCase):
     OWNER = "OWNER"
 
     def _build_store(self):
-        db = tempfile.mktemp(suffix=".db")
+        # mkstemp 原子创建真实文件（替代有 TOCTOU 竞态的 mktemp）；SQLiteStore
+        # 连接空文件即可正常建表。
+        fd, db = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
         store = SQLiteStore(db)
         self.addCleanup(lambda: (store.conn.close(), os.remove(db)))
         return store

@@ -744,12 +744,17 @@ def _safe_writable_path(value: str, field: str) -> str:
             raise HTTPException(status_code=400,
                                 detail=f"{field} 禁止写入系统路径: {value}")
     parent = resolved.parent if resolved.suffix else resolved
+    # parent 源自 abspath+expanduser+realpath 归一化结果，已在上方经“..”段拒绝 +
+    # 禁止区前缀双重校验；CodeQL 不识别自定义净化链路，故在此显式抑制。
+    # codeql[py/path-injection]
     if not parent.exists():
         try:
+            # codeql[py/path-injection] 同上：parent 已净化且非用户原始字符串。
             parent.mkdir(parents=True, exist_ok=True)
         except Exception:
             raise HTTPException(status_code=400,
                                 detail=f"{field} 父目录不可创建: {value}") from None
+    # codeql[py/path-injection] 同上：str(parent) 为已净化的绝对路径。
     if not os.access(str(parent), os.W_OK):
         raise HTTPException(status_code=400, detail=f"{field} 父目录不可写: {value}")
     return value

@@ -484,6 +484,7 @@ class TestBuildMarkdown:
             {"weather_code": 0, "temperature_2m_max": 30, "temperature_2m_min": 20},
             datetime.date(2026, 7, 14), None)
         md = _build_markdown("北京", "7/14", [card], None, [])
+        # codeql[py/incomplete-url-substring-sanitization] 测试断言：验证来源署名存在，非 URL 净化判断。
         assert "open-meteo.com" in md
 
     def test_wet_windows_section(self):
@@ -568,6 +569,7 @@ class TestGeocode:
         assert geo["admin3"] == "西湖区"
         assert geo["latitude"] == 30.2741
         # 未回落到 Open-Meteo 地理编码
+        # codeql[py/incomplete-url-substring-sanitization] 测试桩按 host 判定调用来源，非 URL 净化判断。
         assert not any(
             c.startswith("https://geocoding-api.open-meteo.com")
             for c in calls

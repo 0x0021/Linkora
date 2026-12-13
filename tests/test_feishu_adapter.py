@@ -25,6 +25,18 @@ from src.im_adapter.errors import (  # noqa: E402
 from src.im_adapter.feishu import FeishuCliAdapter  # noqa: E402
 
 
+def _tmp_path(suffix: str = "") -> str:
+    """安全生成临时文件路径（替代有 TOCTOU 竞态的 tempfile.mktemp）。
+
+    mkstemp 原子创建并返回真实存在的空文件，关闭 fd 后路径可像 mktemp 一样
+    交给下游写入；调用方负责在使用后 os.remove。
+    """
+    import tempfile
+    fd, path = tempfile.mkstemp(suffix=suffix)
+    os.close(fd)
+    return path
+
+
 def _fake(stdout="{}", returncode=0, stderr=""):
     return subprocess.CompletedProcess(args=[], returncode=returncode,
                                        stdout=stdout, stderr=stderr)
@@ -637,8 +649,7 @@ class TestDocReadFallback(unittest.TestCase):
 
     def test_detect_rename_zip_to_docx(self):
         import zipfile
-        import tempfile
-        p = tempfile.mktemp()
+        p = _tmp_path()
         with zipfile.ZipFile(p, "w") as z:
             z.writestr("word/document.xml", "<w/>")
         out = self.a._detect_and_rename(p)
@@ -646,8 +657,7 @@ class TestDocReadFallback(unittest.TestCase):
         os.remove(out)
 
     def test_detect_rename_pdf(self):
-        import tempfile
-        p = tempfile.mktemp()
+        p = _tmp_path()
         open(p, "wb").write(b"%PDF-1.4 fake")
         out = self.a._detect_and_rename(p)
         self.assertTrue(out.endswith(".pdf"))
@@ -655,8 +665,7 @@ class TestDocReadFallback(unittest.TestCase):
 
     def test_extract_docx(self):
         import docx
-        import tempfile
-        p = tempfile.mktemp(suffix=".docx")
+        p = _tmp_path(suffix=".docx")
         d = docx.Document()
         d.add_paragraph("抽取测试文本ABC")
         d.save(p)
@@ -664,8 +673,7 @@ class TestDocReadFallback(unittest.TestCase):
         os.remove(p)
 
     def test_extract_text_file_direct(self):
-        import tempfile
-        p = tempfile.mktemp(suffix=".md")
+        p = _tmp_path(suffix=".md")
         open(p, "w", encoding="utf-8").write("# 标题\n正文内容")
         self.assertIn("正文内容", self.a._extract_text_from_file(p))
         os.remove(p)
@@ -673,8 +681,7 @@ class TestDocReadFallback(unittest.TestCase):
     @patch.object(FeishuCliAdapter, "_run_cli_file")
     def test_fallback_routes_export_for_sheet(self, mock_run):
         import openpyxl
-        import tempfile
-        p = tempfile.mktemp(suffix=".xlsx")
+        p = _tmp_path(suffix=".xlsx")
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.append(["姓名", "部门"])
@@ -690,8 +697,7 @@ class TestDocReadFallback(unittest.TestCase):
     @patch.object(FeishuCliAdapter, "_run_cli_file")
     def test_fallback_routes_download_for_file(self, mock_run):
         import docx
-        import tempfile
-        p = tempfile.mktemp(suffix=".docx")
+        p = _tmp_path(suffix=".docx")
         d = docx.Document()
         d.add_paragraph("文件类型抽取OK")
         d.save(p)

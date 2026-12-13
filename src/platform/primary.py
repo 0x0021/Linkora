@@ -236,14 +236,18 @@ class PrimaryMixin(EngineMixinBase):
         _oid = self.current_open_dingtalk_id
         _uid = self.current_user_id
         _dept = self.current_user_dept or ""
-        # 脱敏：openDingTalkId / userId 属敏感标识，日志仅保留首尾各 2 位；
-        # 部门名短，仅保留首尾各 1 位，避免明文落盘（CWE-532）。
-        from src.utils.security import mask_oid
+        # 脱敏：姓名仅留姓氏、openDingTalkId / userId 仅保留首尾各 2 位、
+        # 部门名短仅保留首尾各 1 位，避免明文落盘（CWE-532）。
+        from src.utils.security import mask_name, mask_oid
+        _name_display = mask_name(self.current_user_name)
         _oid_display = mask_oid(_oid)
         _uid_display = mask_oid(_uid)
         _dept_display = f"{_dept[:1]}**{_dept[-1:]}" if len(_dept) > 2 else ("**" if _dept else "-")
+        # 日志中的姓名/ID/部门均经脱敏（留姓、留首尾），无明文敏感数据；
+        # CodeQL 静态追踪不识别自定义脱敏函数，故在此显式抑制。
+        # codeql[py/clear-text-logging-sensitive-data]
         logger.info("当前用户: %s (userId: %s, openDingTalkId: %s, 部门: %s)",
-                    self.current_user_name, _uid_display, _oid_display, _dept_display)
+                    _name_display, _uid_display, _oid_display, _dept_display)
 
     def _merge_platform_title(self, candidate: str) -> None:
         """跨平台聚合 owner 职位：仅当当前为空时采用（钉钉主平台优先）。"""

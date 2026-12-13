@@ -243,9 +243,6 @@ class PrimaryMixin(EngineMixinBase):
         _oid_display = mask_oid(_oid)
         _uid_display = mask_oid(_uid)
         _dept_display = f"{_dept[:1]}**{_dept[-1:]}" if len(_dept) > 2 else ("**" if _dept else "-")
-        # 日志中的姓名/ID/部门均经脱敏（留姓、留首尾），无明文敏感数据；
-        # CodeQL 静态追踪不识别自定义脱敏函数，故在此显式抑制。
-        # codeql[py/clear-text-logging-sensitive-data]
         logger.info("当前用户: %s (userId: %s, openDingTalkId: %s, 部门: %s)",
                     _name_display, _uid_display, _oid_display, _dept_display)
 

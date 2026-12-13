@@ -327,7 +327,6 @@ class TestSanitizeEdgeCases:
             assert forbidden not in result
         # 正常内容保留
         assert "申请流程" in result
-        # codeql[py/incomplete-url-substring-sanitization] 测试断言：验证脱敏未误删该 host，非 URL 净化判断。
         assert "office.i.acme.com:5444" in result
         assert "员工姓名拼音全拼" in result
 

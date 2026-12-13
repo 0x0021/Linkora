@@ -47,9 +47,7 @@ class TestSearxCacheThreadSafety:
         assert not errors, f"并发缓存读写抛错: {errors}"
 
         data = json.loads(cache.read_text())
-        # codeql[py/incomplete-url-substring-sanitization] 测试断言：仅验证冷却 key 存在，非 URL 净化判断。
         assert "https://b.test" in data["cooldown"], "b 的冷却不应被并发丢失"
-        # codeql[py/incomplete-url-substring-sanitization] 测试断言：同上。
         assert "https://c.test" in data["cooldown"], "c 的冷却不应被并发丢失"
 
     def test_save_cache_is_atomic_json(self, tmp_path, monkeypatch):

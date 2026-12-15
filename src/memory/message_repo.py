@@ -542,7 +542,8 @@ class MessageRepo:
 
     def get_conversation_history(self, chat_id: str, limit: int = 20,
                                   days: int = 1, include_archived: bool = False,
-                                  session_gap_minutes: int = 0) -> list[Message]:
+                                  session_gap_minutes: int = 0,
+                                  before_ts: datetime | None = None) -> list[Message]:
         """获取会话历史消息（按时间倒序，最新在前）。
 
         Args:
@@ -553,6 +554,10 @@ class MessageRepo:
             session_gap_minutes: 会话间隔切分阈值（分钟）。>0 时，从最新消息往回扫，
                 一旦相邻两条消息间隔超过此阈值就截断，只保留最近一段连续对话，
                 避免将陈年无关旧话题带入当前上下文。0 表示禁用。
+            before_ts: 只取严格早于该时刻的消息。调用方传当前待回复消息的 timestamp，
+                用于排除「已落库但还没轮到处理」的当前消息及「处理期间刚到达」的
+                后续消息（2026-12-15 原样复述事故：后续消息被当成历史喂给 LLM，
+                模型直接把它当作回复原样吐回）。
         """
         if not chat_id:
             return []
@@ -564,13 +569,24 @@ class MessageRepo:
                 hour=0, minute=0, second=0, microsecond=0
             ).isoformat()
 
-            # 参数化查询：archive 条件通过占位符传入，避免字符串拼接 SQL
+            # 参数化查询：archive / before_ts 条件通过占位符传入，避免字符串拼接 SQL
             if include_archived:
                 archive_clause = ""
                 archive_params: list = []
             else:
                 archive_clause = "AND is_archived = ?"
                 archive_params = [0]
+            if before_ts is not None:
+                # DB 存的是本地 naive ISO 字符串；平台侧 timestamp 可能带时区，
+                # 统一转成同一时区再比较，否则 lexicographic 比较会错切。
+                if isinstance(before_ts, datetime):
+                    if before_ts.tzinfo is not None:
+                        before_ts = before_ts.astimezone().replace(tzinfo=None)
+                    before_value = before_ts.isoformat()
+                else:
+                    before_value = str(before_ts)
+                archive_clause += " AND timestamp < ?"
+                archive_params.append(before_value)
             cur.execute(
                 f"""SELECT * FROM messages
                    WHERE chat_id = ? AND timestamp >= ? {archive_clause}

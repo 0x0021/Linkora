@@ -76,6 +76,19 @@ class ReplyGuardMixin(EngineMixinBase):
                 last_reply = datetime.fromisoformat(last_reply_str)
                 elapsed = (datetime.now() - last_reply).total_seconds()
                 if elapsed < cooldown_seconds:
+                    # 在途消息旁路：消息在【上次回复发出之前】就已到达（典型场景：图片
+                    # 消息处理耗时期间，对方紧接着发来文字请求）。它不是对上次回复的
+                    # 追问，冷却只应拦截重复回复，不应把同批真实请求吞掉。
+                    msg_ts = getattr(message, "timestamp", None)
+                    if isinstance(msg_ts, datetime):
+                        if msg_ts.tzinfo is not None:
+                            msg_ts = msg_ts.astimezone().replace(tzinfo=None)
+                        if msg_ts <= last_reply:
+                            logger.info(
+                                "[冷却] 消息于上次回复前已到达（同批在途），放行: %s ts=%s last_reply=%s",
+                                message.chat_name or message.chat_id, msg_ts, last_reply,
+                            )
+                            return False
                     logger.info("[冷却] 跳过回复：%s 在 %.1f 秒前刚回复过（冷却 %.1f 秒）",
                                 message.chat_name or message.chat_id, elapsed, cooldown_seconds)
                     return True

@@ -172,6 +172,9 @@ class LLMReplyMixin(EngineMixinBase):
                 limit=resolve_poller_config(self.config).history_window,
                 days=resolve_poller_config(self.config).history_days,
                 session_gap_minutes=resolve_poller_config(self.config).history_session_gap_minutes,
+                # 只取当前消息之前的历史：消息在入站时已落库，不限上界会把当前消息
+                # 及「处理期间刚到的下一条」一起当历史喂给 LLM（2026-12-15 事故）。
+                before_ts=getattr(message, "timestamp", None),
             )
             # 话题(Thread)上下文补齐：入站消息位于话题下时，主群流历史里没有话题内
             # 的对话，AI 会「不知道大家在聊什么」。此处按 thread_id 拉取话题回复并

@@ -131,6 +131,27 @@ class TestMessageStorage:
 
         assert len(history) == 3
 
+    def test_get_conversation_history_excludes_current_and_future(self, tmp_db_path):
+        """历史只取当前消息之前的：当前消息与处理期间到达的后续消息都不能进上下文。
+
+        2026-12-15 事故：图片消息处理期间，对方紧接着发的文字请求已落库，
+        被当成「历史」喂给 LLM，模型直接把那句话原样当回复吐回。
+        """
+        store = _make_store(tmp_db_path)
+        base = datetime(2026, 7, 7, 12, 0, 0)
+        for i, content in enumerate(("旧消息", "当前图片", "后续文字请求")):
+            store._message_repo.save_message(Message(
+                msg_id=f"m-{i}", chat_id="chat-001", chat_type="single", chat_name="张三",
+                sender_id="s", sender_name="张三", content=content, msg_type="text",
+                timestamp=base.replace(minute=i), raw={},
+            ), role="user")
+
+        history = store._message_repo.get_conversation_history(
+            "chat-001", limit=10, days=365,
+            before_ts=base.replace(minute=1),
+        )
+        assert [m.content for m in history] == ["旧消息"]
+
     def test_get_conversation_history_session_gap_cutoff(self, tmp_db_path):
         """会话间隔切分：旧话题与新话题间隔过大时，只保留最近一段连续对话。"""
         store = _make_store(tmp_db_path)

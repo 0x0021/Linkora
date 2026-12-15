@@ -171,3 +171,43 @@ def test_main_skips_second_send_when_already_sent(monkeypatch):
     elif reply.text:
         main_mod.LinkoraEngine._send_reply(app, _msg(), reply.text)
     assert sent == [], "already_sent=True 时 poller 不应二次发送"
+
+
+def _history_with(text: str):
+    from datetime import datetime as _dt
+    return [Message(
+        msg_id="hist-echo", chat_id="chat_123", chat_type="single", chat_name="穆怡然",
+        sender_id="u2", sender_name="穆怡然", content=text, msg_type="text",
+        timestamp=_dt(2026, 12, 15, 15, 17), raw={},
+    )]
+
+
+def test_verbatim_user_echo_is_retried_then_replaced():
+    """模型把历史里的用户原话原样吐回 → 注入纠正提示重试一次，用真实回答替换。"""
+    echoed = "哥提个其他采购申请呗，这是那个二手显示器"
+    agent = _make_agent(send_target_chat_id="chat_123")
+    agent.client = _FakeClient([
+        _resp(content=echoed),
+        _resp(content="这个我办不了，请把显示器型号和价格发我，我帮你整理清楚。"),
+    ])
+    reply = agent.process_message(_msg(), history=_history_with(echoed))
+    assert agent.client.calls == 2, "复述命中后应重试一次"
+    assert reply.text == "这个我办不了，请把显示器型号和价格发我，我帮你整理清楚。"
+
+
+def test_repeated_verbatim_echo_is_suppressed():
+    """纠正后仍原样复述 → 整条抑制，不把回声发给对方、也不刷新回复冷却。"""
+    echoed = "哥提个其他采购申请呗，这是那个二手显示器"
+    agent = _make_agent(send_target_chat_id="chat_123")
+    agent.client = _FakeClient([_resp(content=echoed), _resp(content=echoed)])
+    reply = agent.process_message(_msg(), history=_history_with(echoed))
+    assert reply.text == ""
+    assert reply.already_sent is False
+
+
+def test_short_greeting_reply_not_treated_as_echo():
+    """短寒暄（你好/收到）即使与用户原话相同也不拦，避免误伤正常对话。"""
+    agent = _make_agent(send_target_chat_id="chat_123")
+    agent.client = _FakeClient([_resp(content="你好")])
+    reply = agent.process_message(_msg(), history=_history_with("你好"))
+    assert reply.text == "你好"

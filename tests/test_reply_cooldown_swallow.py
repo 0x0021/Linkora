@@ -9,16 +9,17 @@
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from src.platform.runtime import RuntimeMixin
 
 
-def _make_fake_self(raise_on_read: bool):
+def _make_fake_self(raise_on_read: bool, last_reply: datetime | None = None):
     def get_last_reply_time(chat_id):
         if raise_on_read:
             raise RuntimeError("simulated DB failure")
-        return None
+        return last_reply.isoformat() if last_reply else None
 
     fake = SimpleNamespace(
         config=SimpleNamespace(poller=SimpleNamespace(reply_cooldown_seconds=60)),
@@ -51,3 +52,27 @@ def test_cooldown_followup_bypass_when_disabled():
     """冷却期内收到明显追问（如"？"）→ 放行（返回 False），不被静默吞掉。"""
     fake = _make_fake_self(raise_on_read=False)
     assert RuntimeMixin._reply_cooldown_active(fake, _msg(content="？")) is False
+
+
+def test_cooldown_bypasses_inflight_message_arrived_before_last_reply():
+    """消息在上次回复发出前就已到达（同批在途）→ 不能被冷却吞掉。
+
+    2026-12-15 事故：图片处理耗时期间到达的文字请求，在上一条（错误）回复
+    之后被冷却拦截，用户的真实请求永久丢失。
+    """
+    now = datetime.now()
+    last_reply = now - timedelta(seconds=5)
+    fake = _make_fake_self(raise_on_read=False, last_reply=last_reply)
+    msg = _msg()
+    msg.timestamp = last_reply - timedelta(seconds=10)  # 回复前已到达
+    assert RuntimeMixin._reply_cooldown_active(fake, msg) is False
+
+
+def test_cooldown_still_blocks_message_arrived_after_last_reply():
+    """回复之后才到的普通消息仍走冷却，防止重复刷屏。"""
+    now = datetime.now()
+    last_reply = now - timedelta(seconds=5)
+    fake = _make_fake_self(raise_on_read=False, last_reply=last_reply)
+    msg = _msg()
+    msg.timestamp = last_reply + timedelta(seconds=1)
+    assert RuntimeMixin._reply_cooldown_active(fake, msg) is True

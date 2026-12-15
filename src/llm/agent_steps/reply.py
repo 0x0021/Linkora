@@ -28,6 +28,31 @@ from src.utils.request_id import request_id_scope
 logger = logging.getLogger(__name__)
 
 
+#: ── 原样复述防呆（2026-12-15 事故）─────────────────────────────────────
+#: 弱模型面对「图片 + 紧随其后的文字请求」时，可能把上下文里的用户原话直接
+#: 当回复吐回（日志：轮次1 stop，内容=哥提个其他采购申请呗，这是那个二手显示器）。
+#: 这既没完成请求，还会刷新回复冷却，把真正该处理的后续消息吞掉。
+#: 只做逐字相等判定——不靠正则猜「复述」，短寒暄（你好/收到）不拦。
+_ECHO_CORRECTION_NOTE = (
+    "【防复述纠正】你上一条回复只是把对方说过的话原样抄了一遍，没有完成任何请求。"
+    "请重新判断对方要你做什么：需要工具就调用工具，不需要就用自己的话简短答复"
+    "或说明无法办理。禁止原样复述对方原话。"
+)
+
+
+def _is_verbatim_user_echo(reply: str, incoming_text: str, history) -> bool:
+    """回复是否逐字等于本轮上下文里某条用户消息原文（短句不判，避免误伤寒暄）。"""
+    text = reply.strip()
+    if len(text) < 8:
+        return False
+    candidates = [incoming_text]
+    candidates.extend(getattr(h, "content", "") for h in (history or []))
+    return any(
+        isinstance(c, str) and c.strip() == text
+        for c in candidates
+    )
+
+
 def _owner_ids_from_adapter(adapter) -> set[str]:
     """从适配器取主人自身的 user id 集合（openDingTalkId/userId/unionId/staffId 等）。
 
@@ -183,6 +208,7 @@ def process_message(
     llm_rounds = 0
     last_usage = None
     t_llm_start = None
+    echo_retried = False
 
     def _mk_reply(text: str = "", already_sent: bool = False) -> AgentReply:
         return make_reply(agent, text, already_sent, routing_mode, routed_tools)
@@ -253,6 +279,17 @@ def process_message(
 
         if response.content and not response.tool_calls:
             reply = response.content.strip()
+            if _is_verbatim_user_echo(reply, agent._last_incoming_text, history):
+                logger.warning(
+                    "[防复述] LLM 原样回吐对方消息，已拦截（%d 字）: %s",
+                    len(reply), reply[:60],
+                )
+                if not echo_retried and round_num < max_rounds:
+                    echo_retried = True
+                    messages.append({"role": "system", "content": _ECHO_CORRECTION_NOTE})
+                    continue
+                # 纠正后仍复述：整条抑制（不刷新冷却，让后续真实请求照常处理）
+                return _finalize(_mk_reply(text=""))
             return _finalize(_done(reply))
 
         if response.tool_calls:

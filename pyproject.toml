@@ -24,7 +24,7 @@ dependencies = [
     "PyYAML==6.0.4",
     "pydantic==2.14.4",
     "python-dotenv==1.2.4",
-    "platformdirs==4.14.9",
+    "platformdirs==4.14.10",
     # ---- LLM / 嵌入模型 ----
     # openai/ST/hf-hub 维持 2.x/5.x/1.x：3.x/6.x/2.x 是破坏性大版本
     # （openai 3.x 私有 httpx2.Client、ST 6.x encode 返回联合类型），详见
@@ -35,13 +35,13 @@ dependencies = [
     "huggingface_hub==1.33.0",
     "tokenizers==0.23.3",
     # ---- Web 服务 ----
-    "fastapi==0.165.1",
-    "uvicorn==0.55.0",
+    "fastapi==0.167.0",
+    "uvicorn==0.56.0",
     "jinja2==3.1.6",
     "python-multipart==0.0.34",
     "pyjwt==2.15.1",
     # ---- 向量检索 / OCR ----
-    "faiss-cpu==1.16.0",
+    "faiss-cpu==1.16.1",
     "requests==2.34.2",
     # httpx 显式钉版：llm/client.py、web/routers/image.py 及多数 Web 测试直接
     # import httpx，显式声明避免传递依赖变化导致 CI 测试收集失败（详见 requirements.txt）。
@@ -52,7 +52,7 @@ dependencies = [
     # 'key_pool_classes_by_scheme'`，使所有走 SSRF 钉 IP 的工具崩溃（见 issue #46）。
     "urllib3==2.8.0",
     "jieba==0.42.1",
-    "regex==2026.12.2",
+    "regex==2026.12.10",
     "rapidocr-onnxruntime==1.4.4",
     # OpenCV 钉 5.1.0.95：5.0/4.14 的 KleidiCV resize 在 ARM64 macOS 缩放比例略小
     # 于 1.0 时 SIGSEGV（opencv#29794）；PR #30486 已修，5.1 经真实图压测全过。
@@ -87,14 +87,14 @@ dependencies = [
     "soupsieve==4.1.4",
     # opentelemetry-api 是 fastapi 的传递依赖，uv.lock 停在 1.45.1，命中
     # Dependabot #52（traceparent 解析二次时间复杂度 DoS），钉到修复版 1.45.2。
-    "opentelemetry-api==1.45.3",
+    "opentelemetry-api==1.46.1",
 ]
 
 [project.optional-dependencies]
 # 开发/CI 期依赖，同样钉版：ruff 版本会直接影响 lint 结果，pytest 版本影响用例行为，
 # 不钉版会导致「本地绿、CI 红」。pytest* 三项必须与 requirements.txt 的测试段保持同版本。
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "pyright==1.1.414",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",

@@ -224,9 +224,9 @@ def _merge_rows(local: list[dict[str, Any]], platform_rows: list[dict[str, Any]]
         if key in merged:
             # 本地库补会话名等空字段，不覆盖平台侧的判定字段
             exist = merged[key]
-            for field in ("chat_name", "chat_type"):
-                if not exist.get(field) and row.get(field):
-                    exist[field] = row[field]
+            for field_name in ("chat_name", "chat_type"):
+                if not exist.get(field_name) and row.get(field_name):
+                    exist[field_name] = row[field_name]
             continue
         merged[key] = row
     return list(merged.values())

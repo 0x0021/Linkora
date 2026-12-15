@@ -338,7 +338,7 @@ KMP_DUPLICATE_LIB_OK=TRUE .venv/bin/python -m pytest tests/ -q
 | [配置参考](docs/configuration.md) | `config.yaml` 全部配置项 |
 | [部署指南](docs/deployment.md) | 本地运行、Docker、后台服务 |
 | [常见问题](docs/faq.md) | FAQ 与排障 |
-| [给 AI 的提示词](docs/ai-prompt.md) | 一段复制给 AI，拿到真源、部署路径和工程红线 |
+| [给 AI 的部署指令](docs/ai-prompt.md) | 复制给 AI，它按步骤帮你把 Linkora 装好跑通 |
 
 **理解系统**
 

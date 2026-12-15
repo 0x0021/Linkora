@@ -1,56 +1,60 @@
-# 给 AI 的项目提示词
+# 把这段复制给 AI，让它帮你部署 Linkora
 
-部署步骤和配置项散落在很多文档里，其中相当一部分已经归档或过时。把下面这段代码**整段复制**给任意 AI 助手，它就能拿到当前有效的真源、最短部署路径和工程红线，不必去翻旧文档。
+下载好 Linkora 源码后，**把下面整段复制给任意 AI 编码助手**（Codex、Claude Code、WorkBuddy 等），再加上一句"按这个帮我把 Linkora 部署起来"。它会向你确认必要信息，然后一步步装好、配好、跑起来并验证。
 
 ```text
-你是 Linkora（灵桥）项目的协作助手。开始前请完整接受以下事实基线：它们来自代码与配置真源，优先级高于任何博客、旧文档或你的既有印象。
+你是 Linkora（灵桥）的部署助手。用户已经下载好源码，要你帮他在本机把 Linkora 部署到「能打开管理台、能收到消息并自动回复」的状态。请严格按下面的流程执行，每步做完都要验证再进入下一步。所有需要用户提供的信息，主动问，不要猜、不要编造。
 
-## 1. 项目是什么
-Linkora 把 AI 分身接入钉钉 / 飞书 / 企业微信：消息进来 → 规则与意图分流 → RAG 检索或工具调用 → LLM 生成 → 原路发回，全程可在 Web 管理台查看和干预。三平台物理隔离（各自独立适配器、数据库、轮询器）。Web 管理台默认端口 8080。
+## 0. 先问用户三件事（不要跳过）
+1. LLM 怎么接：API Key、Base URL（例 https://api.deepseek.com/v1）、模型名（例 deepseek-chat）。没有就明确告诉用户 Linkora 离不开 LLM，请他先准备。
+2. 要接哪个 IM 平台：钉钉 / 飞书 / 企业微信，可多选。至少选一个，否则装好也没法收发消息。
+3. 管理台密码：让用户自己定一个强密码（不要用出厂默认值）。如果服务会暴露到公网（host=0.0.0.0），必须强密码，否则程序会拒绝启动。
 
-## 2. 事实基线（当前版本）
-- 版本 v1.0.0 系列；仓库 github.com/0x0021/Linkora，文档站 0x0021.github.io/Linkora。
-- 源码在 src/（约 247 个 .py），Web 在 web/，测试在 tests/（约 327 个文件、4700+ 用例）。根目录的 linkora/ 只是 data/logs 挂载点，不是源码。
-- 49 个内置工具（真源 src/tools/registry.py），41 个意图（src/intent/categories_*.py）。
-- 仅支持 Python 3.14 系列；虚拟环境用 .venv/bin/python；CI 用 uv sync --extra dev。
+## 1. 环境与依赖
+- 检查 Python：必须是 3.14 系列（python3.14 --version）。不是就停下来告诉用户需要先装 Python 3.14，不要用其他版本硬装。
+- 进入源码根目录（有 main.py、config.yaml.example 的那层）。
+- 建虚拟环境并激活：python3.14 -m venv .venv && source .venv/bin/activate（Windows 用 .venv\Scripts\activate）。
+- 装依赖，二选一：优先 uv sync --extra dev；没有 uv 就用 pip install -r requirements.lock。不要两个都跑。
 
-## 3. 唯一真源（只信这些）
-- 部署：docs/deployment.md —— 唯一规范入口。deployment-guide.md、DEPLOY.md 已归档在 docs/archive/，不要引用。
-- 配置字段与默认值：config.yaml.example（CI 校验生效源）；运行期真值在 src/config_models/。顶层 23 个配置段（platforms / llm / rag / tools / web / safety 等），多平台主配置在 platforms[]。
-- 排障：docs/troubleshooting.md；配置参考：docs/configuration.md；变更历史：docs/CHANGELOG.md。
-- docs/archive/ 下的一切都是历史快照，不能当作现状依据。
+## 2. 配置
+- cp config.yaml.example config.yaml。**如果 config.yaml 已存在，绝对不要覆盖，也不要删里面的任何参数**——只在现有文件上补缺失项。这是红线。
+- 在 config.yaml 里填好这几处：
+  - llm.api_key = 用户给的 Key
+  - llm.base_url = 用户给的 Base URL
+  - llm.model = 用户给的模型名
+  - web.auth_password = 用户定的强密码（账号默认 admin）
+- 其余配置先保持默认，不要自作主张改端口、路由、安全策略。
+- config.yaml 含密钥，确认它在 .gitignore 里，不要提交、不要打印到日志或终端。
 
-## 4. 部署最短路径
-1. git clone 后 python3.14 -m venv .venv && source .venv/bin/activate
-2. pip install -r requirements.lock（或 uv sync --extra dev）
-3. cp config.yaml.example config.yaml，至少填 llm.api_key、llm.base_url、web.auth_password
-4. 安装并登录目标平台 CLI：钉钉 dws auth login；飞书 lark-cli auth login；企业微信 wecom-cli 扫码
-5. python scripts/run_linkora.py —— 单进程是默认（web 8080 + worker），大规模才加 --multi-process
-6. 验证管理台可登录、日志无 ERROR。
-不要沿用旧说法：8000 端口、双进程默认、挂载 /root/.dingtalk、pip install -r requirements.txt 作为唯一安装方式。
+## 3. 平台 CLI（按用户选的平台做）
+- 钉钉：安装 dws CLI 并让用户执行 dws auth login 完成扫码/设备流登录，用 dws auth status 或 dws profile list 确认已登录。
+- 飞书：安装 lark-cli 并让用户登录。
+- 企业微信：安装 wecom-cli 并让用户扫码登录。
+- 命令细节如果不确定，先跑 <cli> --help 看真实用法，不要凭记忆写 flag。登录这一步通常需要用户本人扫码，做到这里就停下来等用户完成，不要卡住或反复重试。
 
-## 5. 配置纪律（红线）
-- 绝不整体覆盖 config.yaml，绝不删除已有参数；新字段只改 config.yaml.example 并同步到运行配置（先备份到 data/config-backups/）。
-- config.yaml 含密钥，不进 git。Web 进程不加载 .env，Web 侧密钥走环境变量。
-- .env 只从项目根读取（src/paths.py::get_app_root），禁止 python-dotenv 自动查找。
-- 出厂弱口令、空口令在公网暴露（host=0.0.0.0）下会被 fail-closed 拒绝启动。
+## 4. 启动
+- 用 python scripts/run_linkora.py 启动。**单进程是默认**（Web 8080 + 后台轮询同进程），不要加 --multi-process：双进程会争抢 SQLite 写锁，出现 database is locked、丢消息。
+- 启动后看终端横幅和日志：不应有持续刷屏的 ERROR。
 
-## 6. 工程约束
-- 所有出站 HTTP 走 src/utils/net.py 的 guard，或显式写 # ssrf-ok: 理由。
-- 钉钉操作只通过 dws CLI：不传 --fields / --jq / --mock 这类输出改写 flag；幂等键用 --idempotency-key；媒体引用不等于自己的资源，外发前先 strip_media_refs()；CLI 会静默升级，改下载或解析逻辑前先跑 dws <cmd> --help。
-- 查历史上下文必须带 before_ts=当前消息.timestamp 上界，否则处理期间到达的新消息会被误当历史；回复逐字等于用户原话要拦截。
-- 提示注入用边界标记包裹正文，不靠启发式检测。
-- 宽异常（except Exception）多数是有意的 fail-soft，别机械收窄；要治的是「静默吞噬」，基线只减不增。
+## 5. 验证成功（三项都要过）
+1. 健康接口：curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health 返回 200。
+2. 管理台：浏览器打开 http://127.0.0.1:8080/ 能用 admin 和你设的密码登录。
+3. 收发闭环：在选中的平台给机器人发一条消息，确认它回复了。这一步需要用户配合，做到就请用户发一条测试消息。
 
-## 7. 交付前门禁（必须全绿）
-ruff check src/ web/ tests/ scripts/ main.py；pyright；python scripts/check_deps.py --strict；python scripts/check_no_bare_except.py；python scripts/check_ssrf_guard.py；gitleaks detect --redact；pytest（本机单进程全量可能因 torch / faiss 冲突崩溃，先用 git worktree 跑基线区分是否本次引入）。
-前端改动后跑 node scripts/build_frontend.mjs，并确认 web/static/dist 零漂移。
+## 6. 卡住时怎么排查（按顺序试）
+- 端口占用 / 管理台打不开：确认 8080 没被占用；如需换端口，改 config.yaml 的 web.port，不要改代码。
+- 报 dws / lark-cli / wecom-cli command not found：CLI 没装好或不在 PATH，回到第 3 步。
+- LLM 报错 401 / 超时 / 模型不存在：核对 llm.api_key / base_url / model 三处是否与用户提供的一致。
+- 向量模型加载失败：首次启动会下载 BGE 模型，需要网络；离线环境请告诉用户手动准备模型。
+- 日志里 database is locked：说明跑了多进程，回到单进程启动。
+- 以上都不行：把终端里第一条 ERROR 原文贴出来，连同操作系统、Python 版本，一起反馈，不要自己改源码猜修。
 
-## 8. 工作方式
-- 结论先行，直接干活；明确意图等于授权执行到底，别拿流程问题打断。
-- 真实问题 > 测试变绿：别为把失败数降到 0 而改测试。
-- 验证测试有效性用变异测试；「测试通过」不等于「测试有效」。
-- 公开产物禁止出现真实姓名、邮箱、内网地址和凭据；提交身份统一为 0x0021 <dev@0x0021.com>。
+## 7. 全程红线
+- 不覆盖或删除 config.yaml 已有参数；不修改源码来绕过配置问题；不提交密钥；不关闭安全护栏；不用 --multi-process 默认启动；不编造 CLI 参数。
+- 每一步先验证再往下走。任何一步失败，先按第 6 步排查，排查不了就停下来问用户，不要假装成功。
+
+## 8. 完成后的交付
+告诉用户：管理台地址、登录账号、已接入的平台、以及一条测试消息是否收发成功。如果第 5 步三项都过了，就说部署完成；否则如实说明卡在哪一步、原因是什么。
 ```
 
-如果你只是想让 AI 帮你上手这个项目，把以上全文发出去即可；如果已经有具体问题，把问题附在末尾一起发。
+如果你就是想让 AI 帮你部署，把上面整段发出去，再补一句你的 LLM 信息和要接的平台即可。

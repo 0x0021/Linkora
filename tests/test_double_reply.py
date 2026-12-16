@@ -211,3 +211,45 @@ def test_short_greeting_reply_not_treated_as_echo():
     agent.client = _FakeClient([_resp(content="你好")])
     reply = agent.process_message(_msg(), history=_history_with("你好"))
     assert reply.text == "你好"
+
+
+def test_media_placeholder_echo_is_retried_then_replaced():
+    """★ 2026-12-16 截图事故：对方发图（裸 [图片消息](mediaId=@lQ...)），
+    模型把类型标记原样吐回 [图片消息] → 必须纠正重试，不能把占位符发给对方。
+    """
+    from datetime import datetime
+
+    incoming = "[图片消息](mediaId=@lQLPKeZSN_HN_LXNA4rNA1ywekkDJ8buXL)"
+    msg = Message(
+        msg_id="m_img", chat_id="chat_123", chat_type="single", chat_name="左明连",
+        sender_id="u_img", sender_name="左明连", content=incoming,
+        msg_type="image", timestamp=datetime.now(),
+    )
+    agent = _make_agent(send_target_chat_id="chat_123")
+    agent.client = _FakeClient([
+        _resp(content="[图片消息]"),
+        _resp(content="图片我看到了，权限的事我记下了，马上帮你跟进。"),
+    ])
+    reply = agent.process_message(msg, history=[])
+    assert agent.client.calls == 2, "占位符回复命中防复述，应重试一次"
+    assert reply.text == "图片我看到了，权限的事我记下了，马上帮你跟进。"
+
+
+def test_repeated_media_placeholder_echo_is_suppressed():
+    """纠正后仍吐纯媒体占位符 → 整条抑制，绝不把 [图片消息] 发出去。"""
+    from datetime import datetime
+
+    incoming = "[图片消息](mediaId=@lQLPKeZSN_HN_LXNA4rNA1ywekkDJ8buXL)"
+    msg = Message(
+        msg_id="m_img2", chat_id="chat_123", chat_type="single", chat_name="左明连",
+        sender_id="u_img", sender_name="左明连", content=incoming,
+        msg_type="image", timestamp=datetime.now(),
+    )
+    agent = _make_agent(send_target_chat_id="chat_123")
+    agent.client = _FakeClient([
+        _resp(content="[图片消息]"),
+        _resp(content="[图片消息]"),
+    ])
+    reply = agent.process_message(msg, history=[])
+    assert reply.text == ""
+    assert reply.already_sent is False

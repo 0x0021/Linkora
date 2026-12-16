@@ -41,8 +41,22 @@ _ECHO_CORRECTION_NOTE = (
 
 
 def _is_verbatim_user_echo(reply: str, incoming_text: str, history) -> bool:
-    """回复是否逐字等于本轮上下文里某条用户消息原文（短句不判，避免误伤寒暄）。"""
+    """回复是否逐字等于本轮上下文里某条用户消息原文（短句不判，避免误伤寒暄）。
+
+    ★ 2026-12-16 截图事故：对方发图（真人 mediaId 不走 OCR），正文是裸
+    ``[图片消息](mediaId=@lQ...)``；模型把类型标记原样吐回 ``[图片消息]``。
+    该串剥掉媒体标记后为空、且仅 6 字，正好同时躲过「逐字相等」（incoming 带
+    mediaId）和「<8 字短句豁免」两道判定而被发出。纯媒体占位符（剥标记后
+    无一字人话）不可能是有效回复，不受短句豁免，直接判复述。
+    """
     text = reply.strip()
+    if not text:
+        return False
+    # 纯媒体占位符（[图片消息] / [图片] / 多条拼接 等）：无论多短都判复述。
+    # 正常人话即使很短（你好/收到/这个标记叫什么）剥完仍非空，不会被误伤。
+    from src.utils.media_text import strip_media_refs
+    if not strip_media_refs(text, placeholder="").strip():
+        return True
     if len(text) < 8:
         return False
     candidates = [incoming_text]

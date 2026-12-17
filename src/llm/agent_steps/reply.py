@@ -39,6 +39,16 @@ _ECHO_CORRECTION_NOTE = (
     "或说明无法办理。禁止原样复述对方原话。"
 )
 
+#: ── 无实质内容防呆（2026-12-17 王小青事故）────────────────────────────
+#: 弱模型对明确指令（「帮转给冯云飞」）退化输出单个「.」（completion=2 token），
+#: 被原样发给对方——既没办事，还把消息标记成已处理，随后的图片消息只能
+#: 基于图片内容反问「转给谁」。纯标点/符号回复不可能是有效回复。
+_EMPTY_CORRECTION_NOTE = (
+    "【纠正】你上一条回复没有任何实质内容（只是一个标点）。"
+    "请重新判断对方要你做什么：需要工具就调用工具；能办就直接给出结果；"
+    "信息不足就说明卡在哪、需要什么确认。禁止只回复标点符号。"
+)
+
 
 def _is_verbatim_user_echo(reply: str, incoming_text: str, history) -> bool:
     """回复是否逐字等于本轮上下文里某条用户消息原文（短句不判，避免误伤寒暄）。
@@ -65,6 +75,31 @@ def _is_verbatim_user_echo(reply: str, incoming_text: str, history) -> bool:
         isinstance(c, str) and c.strip() == text
         for c in candidates
     )
+
+
+def _is_meaningless_reply(reply: str) -> bool:
+    """回复是否无实质内容：剥掉媒体标记后只剩标点/符号/空白，无任何可读信息。
+
+    2026-12-17 王小青事故：agnes-2.5-flash 对明确指令退化输出单个「.」，
+    原样发出。纯标点回复无语义，一律拦下重试；emoji（Unicode So 类）有
+    语义（「👍」是有效答复），不剥、不受影响；「¥100」「3楼」含数字/汉字
+    保留，不误伤。
+    """
+    from unicodedata import category
+
+    from src.utils.media_text import strip_media_refs
+    text = (reply or "").strip()
+    if not text:
+        return False  # 空回复由调用方按原有逻辑处理，不在此判
+    if not strip_media_refs(text, placeholder="").strip():
+        return True  # 纯媒体占位符与防复述判定口径一致
+    # 剥掉后是否还有实质字符：标点/分隔符/控制格式(P/Z/C)与数学修饰符号(Sm/Sk)
+    # 不算实质；emoji(So) 与货币符号(Sc) 算实质（「👍」是有效答复）
+    def _substantive(c: str) -> bool:
+        cat = category(c)
+        return not (cat[0] in {"P", "Z", "C"} or cat in {"Sm", "Sk"})
+
+    return not any(_substantive(c) for c in strip_media_refs(text, placeholder=""))
 
 
 def _owner_ids_from_adapter(adapter) -> set[str]:
@@ -293,16 +328,20 @@ def process_message(
 
         if response.content and not response.tool_calls:
             reply = response.content.strip()
-            if _is_verbatim_user_echo(reply, agent._last_incoming_text, history):
+            echo = _is_verbatim_user_echo(reply, agent._last_incoming_text, history)
+            meaningless = _is_meaningless_reply(reply)
+            if echo or meaningless:
                 logger.warning(
-                    "[防复述] LLM 原样回吐对方消息，已拦截（%d 字）: %s",
+                    "[防%s] LLM 回复无实质内容，已拦截（%d 字）: %s",
+                    "复述" if echo else "退化输出",
                     len(reply), reply[:60],
                 )
                 if not echo_retried and round_num < max_rounds:
                     echo_retried = True
-                    messages.append({"role": "system", "content": _ECHO_CORRECTION_NOTE})
+                    correction = _ECHO_CORRECTION_NOTE if echo else _EMPTY_CORRECTION_NOTE
+                    messages.append({"role": "system", "content": correction})
                     continue
-                # 纠正后仍复述：整条抑制（不刷新冷却，让后续真实请求照常处理）
+                # 纠正后仍无效：整条抑制（不刷新冷却，让后续真实请求照常处理）
                 return _finalize(_mk_reply(text=""))
             return _finalize(_done(reply))
 

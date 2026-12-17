@@ -1,0 +1,75 @@
+name: 依赖 PR 清道夫
+
+# 兜底扫描：把「CI 汇总」已绿的 open Dependabot PR squash 合并掉。
+#
+# 为什么需要它（现有 dependabot-auto-merge.yml 的触发盲区）
+# ------------------------------------------
+# 事件驱动的 auto-merge 只在 opened / synchronize / reopened / labeled 触发，
+# 并在事件时刻起轮询「CI 汇总」最多 40 分钟。若 CI 在此窗口内先失败、
+# 之后才重跑变绿（锁文件同步后的重跑、人工 re-run 等），没有任何事件
+# 再触发合并逻辑，PR 会永远停在「CI 已绿但无人合并」——2026-12-17 的
+# vite PR #61 即此情形，仓库首个 critical 安全告警因此晚了一天闭环。
+# 本 workflow 每 30 分钟扫一遍，保证最终一致。
+#
+# 与 dependabot-auto-merge.yml 的并发竞态
+# ------------------------------------------
+# 两边可能同时判定「可合并」。合并前检查 state==OPEN，合并命令失败时
+# （已被对方并掉）按已处理跳过，无副作用。
+#
+# 安全
+# ----
+# 只读 GitHub API 元数据 + squash 合并，不 checkout、不执行任何 PR 代码。
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 合并 CI 已绿的 Dependabot PR
+        env:
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          prs=$(gh pr list --repo "$REPO" --state open --author "app/dependabot" \
+            --json number --jq '.[].number')
+          if [ -z "$prs" ]; then
+            echo ">> 无 open 的 Dependabot PR"
+            exit 0
+          fi
+          for pr in $prs; do
+            meta=$(gh pr view "$pr" --repo "$REPO" --json state,mergeable \
+              --jq '.state + ":" + .mergeable')
+            if [ "$meta" != "OPEN:MERGEABLE" ]; then
+              echo "PR #$pr 状态 $meta，跳过"
+              continue
+            fi
+            sha=$(gh pr view "$pr" --repo "$REPO" --json headRefOid --jq .headRefOid)
+            # 与 auto-merge 同一判据：取最新一个「CI 汇总」check-run 的结论
+            verdict=$(gh api "repos/$REPO/commits/$sha/check-runs" \
+              --jq '[.check_runs[] | select(.name=="CI 汇总")] | sort_by(.id) | last | .conclusion // ""' \
+              2>/dev/null || echo "")
+            echo "PR #$pr head=${sha:0:7} CI汇总=$verdict"
+            case "$verdict" in
+              success)
+                echo ">> CI 汇总通过，squash 合并 PR #$pr"
+                gh pr merge --squash --delete-branch "$pr" --repo "$REPO" \
+                  || echo ">> 合并未执行（可能已被并发合并），视为已处理"
+                ;;
+              failure|cancelled|timed_out|action_required|startup_failure)
+                echo ">> CI 汇总未通过（$verdict），不合并，交人工处理"
+                ;;
+              *)
+                echo ">> CI 尚未出结论，下轮再查"
+                ;;
+            esac
+          done

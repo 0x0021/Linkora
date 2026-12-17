@@ -974,7 +974,7 @@ function handleBatchFileSelect(e) {
 
 function addBatchFiles(files) {
     for (const file of files) {
-        if (!batchUploadFiles.find(f => f.name === file.name && f.size === file.size)) {
+        if (!batchUploadFiles.find(f => f.file.name === file.name && f.file.size === file.size)) {
             batchUploadFiles.push({ file, status: 'pending', result: null });
         }
     }

@@ -81,8 +81,11 @@ const api = window.api || new ApiClient();
   }, false);
   document.addEventListener('input', function (e) {
     const t = e.target;
-    // select 走 change、checkbox/radio 走 click，这里跳过防双发
-    if (t && (t.tagName === 'SELECT' || t.type === 'checkbox' || t.type === 'radio')) return;
+    // select/file 走 change、checkbox/radio 走 click，这里跳过防双发。
+    // file input 尤其关键：选完文件浏览器会同时派发 input + change，
+    // 若不在此排除，handleBatchFileSelect 会被调用两次（同一文件入列两遍）。
+    if (t && (t.tagName === 'SELECT' || t.type === 'checkbox' || t.type === 'radio' ||
+      (t.tagName === 'INPUT' && t.type === 'file'))) return;
     runAction(e);
   }, false);
   // 拖拽：覆盖批量上传拖拽区（原 ondragover/ondragleave/ondrop 内联）。

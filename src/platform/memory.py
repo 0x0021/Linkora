@@ -159,6 +159,26 @@ class MemoryMixin(EngineMixinBase):
 
                     if saved_count > 0:
                         logger.info("[记忆] 本轮对话提取了 %d 条新事实进入整合缓冲", saved_count)
+
+                    # 对方基础档案增量沉淀：复用上面同一次 LLM 提取的旁路原始响应
+                    # （不额外调用 LLM），把自述字段 merge 进档案供后续轮次复用。
+                    try:
+                        from src.contact_profile import parse_contact_fields
+                        from src.llm.contact_profile_inject import merge_conversation_fields
+
+                        raw_text = getattr(self.llm_agent, "_last_contact_extraction_text", "") or ""
+                        fields = parse_contact_fields(raw_text)
+                        if fields:
+                            merged = merge_conversation_fields(
+                                agent=self.llm_agent,
+                                sender_id=user_msg.sender_id or "",
+                                sender_name=user_msg.sender_name or "",
+                                extracted=fields,
+                            )
+                            if merged:
+                                logger.info("[联系人档案] 从对话沉淀 %d 个字段", len(fields))
+                    except (ImportError, AttributeError, TypeError, ValueError) as e:
+                        logger.debug("[联系人档案] 对话沉淀跳过: %s", e)
                 except sqlite3.Error as e:
                     logger.warning("[记忆] 异步记忆提取失败: %s", e)
 

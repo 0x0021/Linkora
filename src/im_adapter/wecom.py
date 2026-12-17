@@ -524,6 +524,29 @@ class WecomCliAdapter(BaseIMAdapter):
             if kw in (str(u.get("name", "")) + str(u.get("userid", "")) + str(u.get("alias", ""))).lower()
         ]
 
+    def contact_profile_lookup(self, name: str) -> dict:
+        """按姓名查对方基础资料（企微 ``contact get_userlist`` + 本地精确匹配）。
+
+        返回统一外壳 ``{"profile": {...}}``，字段由 ``normalize_dws_profile``
+        按企微字段名归一化；未授权 / 网络异常 / 查无此人返回空 dict。
+        """
+        if not name or not name.strip():
+            return {}
+        try:
+            resp = self.run(["contact", "get_userlist"], force_no_dry_run=True)
+        except (IMAdapterError, subprocess.CalledProcessError, OSError, ValueError) as e:
+            if self._maybe_log_auth_expired(e):
+                return {}
+            logger.debug("[联系人档案] 企微通讯录查询跳过(%s): %s", name.strip(), e)
+            return {}
+        users = resp.get("userlist") or [] if isinstance(resp, dict) else []
+        chosen = next(
+            (u for u in users if isinstance(u, dict)
+             and (u.get("name") or "").strip() == name.strip()),
+            None,
+        )
+        return {"profile": chosen} if isinstance(chosen, dict) else {}
+
     # ------------------------------------------------------------------
     # 会话 / 消息拉取
     # ------------------------------------------------------------------

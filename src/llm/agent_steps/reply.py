@@ -372,16 +372,23 @@ def extract_memories_from_conversation(
 - 情绪表达、闲聊
 - 已经在系统提示词中的信息
 
-输出格式：JSON 数组，每个元素是 {"text": "记忆内容", "confidence": "high/medium/low"}。
-只保留 confidence 为 high 或 medium 的记忆。
-如果没有值得记住的信息，返回空数组 []。
-只输出 JSON，不要其他内容。"""},
+输出格式：
+1) 先输出 JSON 数组，每个元素是 {"text": "记忆内容", "confidence": "high/medium/low"}；
+   只保留 confidence 为 high 或 medium 的记忆；没有值得记住的信息则输出 []。
+2) 若对话中对方明确自述了自己的基础信息（姓名/职位/性别/办公地点/工号/邮箱），
+   在 JSON 数组之后另起一行输出：
+   CONTACT_FIELDS:{"name":"...","title":"..."}
+   只写对方明确说出的字段，不猜测、不补全未知项；没有则不输出此行。
+只输出上述 JSON 数组与可选的 CONTACT_FIELDS 行，不要其他内容。"""},
         {"role": "user", "content": f"请从以下对话中提取值得记住的信息：\n\n{conversation_str}"},
     ]
 
     try:
         with purpose_scope("memory"):
             response = agent.client.chat(extraction_prompt, temperature=0.1)
+        # 旁路透传原始响应：_auto_save_memory 用 parse_contact_fields 抽取对方自述的
+        # 基础字段并落库；不影响下方记忆数组解析（不在 JSON 数组内的行被 extract_json 忽略）。
+        agent._last_contact_extraction_text = response.content or ""
         if not response.content:
             return []
 

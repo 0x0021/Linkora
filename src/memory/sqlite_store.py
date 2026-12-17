@@ -378,6 +378,7 @@ class SQLiteStore(SQLiteStoreConnMixin, SQLiteStoreIndexMixin):
         self.__conversation_repo = None
         self.__draft_repo = None
         self.__external_friend_repo = None
+        self.__contact_profile_repo = None
         self.__kb_repo = None
         self.__memory_repo = None
         self.__message_repo = None
@@ -617,6 +618,14 @@ class SQLiteStore(SQLiteStoreConnMixin, SQLiteStoreIndexMixin):
             from src.memory.external_friend_repo import ExternalFriendRepo
             self.__external_friend_repo = ExternalFriendRepo(self)
         return self.__external_friend_repo
+
+    @property
+    def _contact_profile_repo(self):
+        """Lazy-load ContactProfileRepo（对方基础档案，按平台会话库隔离）。"""
+        if self.__contact_profile_repo is None:
+            from src.memory.contact_profile_repo import ContactProfileRepo
+            self.__contact_profile_repo = ContactProfileRepo(self)
+        return self.__contact_profile_repo
 
     @property
     def _kb_repo(self):

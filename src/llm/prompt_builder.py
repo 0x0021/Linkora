@@ -6,6 +6,11 @@ import re as _re
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from src.contact_profile import CONTACT_PROFILE_BLOCK_MARK
+from src.llm.contact_profile_inject import (
+    ContactProfileInjectResult,
+    inject_contact_profile,
+)
 from src.llm.history import _RE_CHINESE, estimate_cost as _history_estimate_cost
 from src.llm.memory_inject import (
     PUBLIC_MEMORY_BLOCK_MARK,
@@ -226,6 +231,20 @@ class PromptBuilder:
                 query_embedding=query_embedding,
             )
 
+        # 自动注入对方基础档案（通讯录获取 + 跨轮复用）：已获取字段每轮可见，
+        # 避免 LLM 反复询问职位/工号/邮箱；缺失字段按「仅影响回答时提示补充」处理。
+        # 严格问答模式跳过：档案不是知识库文档，避免引入非 KB 事实来源。
+        if strict.enabled:
+            _contact_result = ContactProfileInjectResult(injected=False, skipped_reason="strict-mode")
+        else:
+            system_content, _contact_result = inject_contact_profile(
+                query=query,
+                system_content=system_content,
+                agent=agent,
+                sender_id=getattr(message, "sender_id", "") or "",
+                sender_name=getattr(message, "sender_name", "") or "",
+            )
+
         # 历史消息分层处理：近期完整保留 + 早期摘要
         tiered_history = agent._apply_history_tiering(history)
 
@@ -397,10 +416,28 @@ class PromptBuilder:
                             len(_mem_block))
             public_memory_standalone_msg = {"role": "system", "content": _mem_block}
 
+        # 对方基础档案权重提升：与 RAG / 公共记忆同机制，抽出为独立 system 消息。
+        contact_standalone_msg = None
+        if _contact_result.injected and _contact_result.block:
+            _contact_block = _contact_result.block
+            _extracted_contact = False
+            if system_content.endswith(_contact_block):
+                system_content = system_content[:-len(_contact_block)].rstrip()
+                _extracted_contact = True
+            elif CONTACT_PROFILE_BLOCK_MARK in system_content:
+                _idx = system_content.rindex(CONTACT_PROFILE_BLOCK_MARK)
+                system_content = system_content[:_idx].rstrip()
+                _extracted_contact = True
+            if _extracted_contact:
+                messages[0]["content"] = system_content
+            contact_standalone_msg = {"role": "system", "content": _contact_block}
+
         if rag_standalone_msg is not None:
             messages.append(rag_standalone_msg)
         if public_memory_standalone_msg is not None:
             messages.append(public_memory_standalone_msg)
+        if contact_standalone_msg is not None:
+            messages.append(contact_standalone_msg)
         messages.append({"role": "user", "content": incoming})
 
         # Token 超限截断
@@ -421,6 +458,8 @@ class PromptBuilder:
                 messages.append(rag_standalone_msg)
             if public_memory_standalone_msg is not None:
                 messages.append(public_memory_standalone_msg)
+            if contact_standalone_msg is not None:
+                messages.append(contact_standalone_msg)
             messages.append({"role": "user", "content": incoming})
 
         if total_tokens > max_input_tokens:
@@ -443,6 +482,8 @@ class PromptBuilder:
                     messages.append(rag_standalone_msg)
                 if public_memory_standalone_msg is not None:
                     messages.append(public_memory_standalone_msg)
+                if contact_standalone_msg is not None:
+                    messages.append(contact_standalone_msg)
                 messages.append({"role": "user", "content": incoming})
             if total_tokens > max_input_tokens:
                 # 极端兜底：即便砍光用户消息仍超阈值（主 system 本身极长），才降级比例砍 system

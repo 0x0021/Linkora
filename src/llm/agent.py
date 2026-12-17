@@ -119,6 +119,10 @@ class LLMAgent:
             available_capabilities=available_capabilities,
         ) if skill_manager else None
         self.im_adapter = im_adapter
+        # 通讯录适配器（可选）：供对方基础档案按姓名查职位/工号/邮箱等。
+        # 三平台各自的 LLMAgent 构造后由 runtime_setup / primary 挂对应实例；
+        # 未接线时注入层 fail-soft 降级（用本地缓存 / 对话信息）。
+        self.dws: object | None = None
         # H2-A 后台异步摘要调度器（可为 None：不接线时降级为同步摘要旧行为）。
         # 注意：SummaryScheduler 与 LLMAgent 互相引用，存在循环依赖，
         # 故采用「先建 agent(传 None) → 再建 scheduler(agent) → 最后赋值」的两步接线，

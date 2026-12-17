@@ -466,6 +466,8 @@ class PrimaryMixin(EngineMixinBase):
             # few-shot 按平台隔离：读取本平台 DB 中的样例（与画像同库）
             few_shot_examples=store._few_shot_repo.get_few_shot_examples(),
         )
+        # 对方基础档案：挂当前平台的通讯录适配器（飞书/企微同样支持按姓名查资料）。
+        llm_agent.dws = dws
         # H2-A：为每个平台（独立 LLMAgent + 独立 SQLiteStore）接线一个后台异步摘要调度器。
         # 两步接线避免 agent↔scheduler 循环依赖：先建 agent，再建 scheduler(agent)，最后回赋值。
         # 防御式读取配置：最小/测试配置可能没有 summary_backfill 段（与下方 memory 段同约定）。

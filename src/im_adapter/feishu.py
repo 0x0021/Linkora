@@ -272,6 +272,31 @@ class FeishuCliAdapter(FeishuDocMixin, FeishuMediaMixin, BaseIMAdapter):
             return []
         return self._items(resp)
 
+    def contact_profile_lookup(self, name: str) -> dict:
+        """按姓名查对方基础资料（飞书 ``contact +search-user``）。
+
+        返回统一外壳 ``{"profile": {...}}``，字段由 ``normalize_dws_profile``
+        按飞书字段名归一化；查无此人 / 未授权 / 网络异常一律返回空 dict。
+        """
+        if not name or not name.strip():
+            return {}
+        try:
+            resp = self.run(
+                ["contact", "+search-user", "--query", name.strip(), "--as", "user"])
+        except (IMAdapterError, subprocess.CalledProcessError, OSError, ValueError) as e:
+            logger.debug("[联系人档案] 飞书通讯录查询跳过(%s): %s", name.strip(), e)
+            return {}
+        users = self._items(resp)
+        if not users:
+            return {}
+        # 精确姓名优先，避免搜索返回多个模糊结果时取错人
+        chosen = next(
+            (u for u in users if isinstance(u, dict)
+             and (u.get("name") or "").strip() == name.strip()),
+            users[0] if isinstance(users[0], dict) else None,
+        )
+        return {"profile": chosen} if isinstance(chosen, dict) else {}
+
     # ------------------------------------------------------------------
     # 会话 / 消息拉取
     # ------------------------------------------------------------------

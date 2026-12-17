@@ -283,6 +283,9 @@ class SetupMixin(EngineMixinBase):
             # （如未装 Playwright 的 web-composite-search）既不注册为 Tool，也不被路由激活。
             available_capabilities=self.available_capabilities(),
         )
+        # 对方基础档案：把通讯录适配器挂到 agent，供注入层按姓名查职位/工号/邮箱等。
+        # 属性注入而非改 LLMAgent 构造签名（保持测试桩 / 其他平台构造兼容）。
+        self.platforms["dingtalk"].llm_agent.dws = self.dws
         # H2-A：主平台(dingtalk)也在首次装配时接线一个后台异步摘要调度器。
         # 防御式读取配置：最小/测试配置可能没有 summary_backfill 段。
         dingtalk_scheduler = SummaryScheduler(

@@ -98,6 +98,60 @@ class DwsAdapterDocMixin(DwsAdapterBase):
             return result
         return []
 
+    def contact_profile_lookup(self, name: str) -> dict:
+        """按姓名查对方基础资料（通讯录 shortcut ``contact +lookup``）。
+
+        返回 ``dws contact +lookup --name`` 的原始 data 层（形如
+        ``{"profile": {...}}``），由 ``src.contact_profile.normalize_dws_profile``
+        统一归一化——本方法不猜字段名，避免 CLI 升级时多处漂移。
+
+        失败降级：个人钉钉 / 查无此人 / 网络异常均返回空 dict，不抛异常到
+        主回复链路（基础信息是增益项，绝不能阻断回答）。
+        """
+        if not name or not name.strip():
+            return {}
+        try:
+            data = self.run([
+                "contact", "+lookup", "--name", name.strip(),
+            ], operation="contact_profile_lookup", force_no_dry_run=True)
+        except DwsError as e:
+            if self._is_personal_dingtalk_error(str(e)):
+                logger.debug("个人钉钉模式：contact_profile_lookup 不可用，跳过")
+            else:
+                logger.info("[联系人档案] 通讯录查询失败(%s): %s", name.strip(), str(e)[:160])
+            return {}
+        result = self._get_result(data)
+        if not isinstance(result, dict) or not result:
+            return {}
+
+        # 第二步：用 lookup 拿到的 orgUserId 查花名册（profile get），拿到
+        #通讯录 shortcut 不提供的「性别 / 办公地点」等自定义字段。
+        # 实测 v1.0.72：不传 --fields 时按中文 fieldCode 返回全量（含
+        # 性别 sys02-sexType=0/1、办公地点、职位、邮箱、工号），避免依赖
+        # 全局 --fields 输出改写 flag（项目铁律禁用）。
+        profile_raw = result.get("profile")
+        profile: dict = profile_raw if isinstance(profile_raw, dict) else {}
+        staff_id = str(profile.get("orgUserId") or "")
+        if staff_id:
+            try:
+                hr = self.run([
+                    "contact", "user", "profile", "get",
+                    "--staff-id", staff_id,
+                ], operation="contact_profile_hr", force_no_dry_run=True)
+            except DwsError as e:
+                # 花名册可能无权限；不影响 shortcut 已拿到的字段
+                logger.info("[联系人档案] 花名册查询跳过(%s): %s", name.strip(), str(e)[:120])
+            else:
+                hr_result = self._get_result(hr)
+                fields = hr_result.get("fields") if isinstance(hr_result, dict) else None
+                if isinstance(fields, list):
+                    extra = {
+                        str(f.get("fieldCode")): f.get("value")
+                        for f in fields if isinstance(f, dict) and f.get("fieldCode")
+                    }
+                    result["hr_fields"] = extra  # 交归一化层按中/英 fieldCode 双解析
+        return result
+
     def calendar_event_list(self, start: str = "", end: str = "") -> list[dict]:
         args = ["calendar", "event", "list"]
         if start:

@@ -302,6 +302,23 @@ def init_schema(conn: sqlite3.Connection, db_path: str) -> None:
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_ef_name ON external_friends(name)")
 
+    # ── 对方基础档案表（六字段，按 sender_key 隔离；会话库同步一份见 init_conv_schema）──
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS contact_profiles (
+            sender_key TEXT PRIMARY KEY,
+            sender_name TEXT,
+            name TEXT DEFAULT '',
+            title TEXT DEFAULT '',
+            gender TEXT DEFAULT '',
+            office_location TEXT DEFAULT '',
+            employee_id TEXT DEFAULT '',
+            email TEXT DEFAULT '',
+            source TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+
     # ── 不遍历黑名单 ───────────────────────────────────────────────────
     cur.execute("""
         CREATE TABLE IF NOT EXISTS blocked_conversations (
@@ -743,6 +760,8 @@ def _try_create_index(cursor: sqlite3.Cursor, index_def: str) -> None:
 # 保持同源（新增列时在此登记一处即可），供只读探针 conv_schema_needs_migration()
 # 判断是否真有缺列——web 启动据此跳过无谓的 DDL，避免对 110MB 分库取写锁。
 _CONV_REQUIRED_COLUMNS: tuple[tuple[str, str], ...] = (
+    # 联系人档案表：旧库缺表时探针返回 True → 触发一次 init_conv_schema 补建
+    ("contact_profiles", "sender_key"),
     ("conversation_display_summaries", "boundary_ts"),
     ("messages", "image_path"),
     ("messages", "is_bot"),
@@ -975,6 +994,21 @@ def init_conv_schema(conn: sqlite3.Connection, db_path: str) -> None:
             updated_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_ef_name ON external_friends(name);
+
+        -- 对方基础档案：会话库本份，按 sender_key 隔离，跨会话复用
+        CREATE TABLE IF NOT EXISTS contact_profiles (
+            sender_key TEXT PRIMARY KEY,
+            sender_name TEXT,
+            name TEXT DEFAULT '',
+            title TEXT DEFAULT '',
+            gender TEXT DEFAULT '',
+            office_location TEXT DEFAULT '',
+            employee_id TEXT DEFAULT '',
+            email TEXT DEFAULT '',
+            source TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS blocked_conversations (
             chat_id TEXT PRIMARY KEY,

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Linkora v1.0.1：记住对方是谁，少问几句 · 0x0021</title>
+<meta name="description" content="灵桥 Linkora v1.0.1：回复前自动整理对方的姓名、职位、性别、办公地点、工号、邮箱，作为上下文交给模型；三平台覆盖、30 天校对、缺字段才问。另修掉几处回复回声、待办回执重复和批量上传重复入列。" />
+<link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body>
+<div class="post-progress" aria-hidden="true"></div>
+
+<nav>
+  <a href="../index.html" class="nav-brand">0x0021</a>
+  <div class="nav-links">
+    <a href="../index.html#blog">文章</a>
+    <a href="../index.html#timeline">动态</a>
+    <a href="../index.html#projects">项目</a>
+    <a href="https://github.com/0x0021" target="_blank" rel="noopener">GitHub</a>
+    <button class="theme-toggle" onclick="toggleTheme()" aria-label="切换主题">◑</button>
+  </div>
+</nav>
+
+<main class="post">
+  <a class="post-back" href="../index.html">← 返回博客</a>
+  <header class="post-header">
+    <div class="post-meta">2026-12-17 · 发布记录</div>
+    <h1>Linkora v1.0.1：记住对方是谁，少问几句</h1>
+    <div class="post-tags">
+      <span class="tag">AI Agent</span>
+      <span class="tag green">v1.0.1</span>
+      <span class="tag">钉钉 / 飞书 / 企微</span>
+      <span class="tag">RAG</span>
+    </div>
+  </header>
+
+  <article class="post-content">
+    <p>这个版本做了一件挺实际的事：分身回话之前，先去通讯录把对方的基本情况整理好——姓名、职位、性别、办公地点、工号、邮箱，一起交给模型。它知道对方在哪、是什么岗位，答复就能选对地区和岗位的知识，也不用每次都问一遍「你叫什么、在哪个部门」。</p>
+
+    <h2>档案怎么取、怎么存</h2>
+    <p>钉钉走通讯录加花名册，性别和办公地点从花名册拿；飞书、企微走各自的通讯录。三平台共用一套整理逻辑，数据按平台分开存，不串。第一次取到就存下来，之后直接复用；超过 30 天又发生对话时校对一次，职位、办公地点变了会更新。对方在对话里自己说的信息也会补进去。</p>
+    <p>缺的字段不会追着问，只有确实影响回答时才顺带问一句。严格问答模式不注入这些，免得非知识库的内容干扰答案。</p>
+
+    <h2>顺手修掉的几处</h2>
+    <p>有的模型会把上下文里的时间、发言人标记连同原话整段抄进回复，对方看到一段重复引用自己原话的文本。现在发送前会剥掉这类回声，原文截断时按共同前缀处理，拿不到原文就用固定开场白兜底，不会误删真正的回答。</p>
+    <p>工作时间外有人留言办事，分身先回一句「收到，明天处理」，待办系统再发一条「已记入待办」，对方一次收到两条。现在工作时间外的单聊里，承诺式短回复不再发，反馈统一交给待办回执；求答案的回复照常。</p>
+    <p>还有管理台批量上传文档时选一个文件重复入列两条的问题，也一并修了。</p>
+
+    <h2>升级注意</h2>
+    <p>无破坏性配置变更，不新增工具，不补白名单。首次使用会自动在会话库建一张档案表，不用手动迁移。拉代码重启即可。</p>
+
+    <h2>延伸阅读</h2>
+    <ul>
+      <li><a href="https://github.com/0x0021/Linkora/blob/main/docs/CHANGELOG.md" target="_blank" rel="noopener">完整变更日志（CHANGELOG）</a></li>
+      <li><a href="https://github.com/0x0021/Linkora/releases/tag/v1.0.1" target="_blank" rel="noopener">GitHub Release v1.0.1</a></li>
+      <li><a href="https://github.com/0x0021/Linkora" target="_blank" rel="noopener">项目源码</a></li>
+    </ul>
+  </article>
+  <footer class="post-footer">
+    <a class="post-back" href="../index.html">← 返回博客</a>
+  </footer>
+</main>
+<script src="../assets/main.js"></script>
+</body>
+</html>

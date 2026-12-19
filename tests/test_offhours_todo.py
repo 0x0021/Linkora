@@ -819,6 +819,52 @@ def test_create_skipped_when_conversation_recheck_finds_human_reply(tmp_path):
         "dingtalk:chat-1:m1")["status"] == "replied_later"
 
 
+def test_create_skipped_when_ai_answer_within_one_minute(tmp_path):
+    """AI 在留言后 1 分钟内给出实质答复 → 已闭环，不建待办、不发回执。
+
+    2026-12-19 实测事故：张朋 13:18:41 问「8800 登录方式变更了是吗」，AI
+    13:19:09 就回了公网/局域网地址与账密（28 秒后，已闭环），但复核起点被设成
+    「留言 +1 分钟」= 13:19:41，把这条答复切掉，仍建了待办并对外发了
+    「你的消息已记入待办」回执。
+    """
+    store = _make_store(tmp_path)
+    adapter = _recheck_adapter([
+        {"senderId": "self-oid", "createTime": "2026-12-19 13:19:09", "text":
+         "对，8800 那个 sw 服务器现在登录方式变了，现在是要密码验证："
+         "公网 http://sw.rokae.com:8800 局域网 http://10.0.4.18:8800 "
+         "账号 rokae 密码 demo",
+         "sendType": "user", "messageAiSendFlag": "DWS"},
+    ])
+    ctx = SimpleNamespace(store=store, dws=adapter)
+    engine = SimpleNamespace(current_open_dingtalk_id="self-oid", current_user_id="uid")
+    cfg = UnrepliedTodoConfig(
+        enabled=True, notify_sender=True, notify_owner=False, owner_user_id="uid",
+        notice_max_age_hours=0, notice_only_when_offhours=False,
+    )
+    service = OffhoursTodoService(cfg, engine, {"dingtalk": ctx})
+    item = UnansweredItem(
+        platform="dingtalk", chat_id="chat-1", chat_name="张朋", chat_type="single",
+        msg_id="m1", sender_id="peer", sender_name="张朋",
+        content_preview="徐工，我们8800的登陆方式变更了是吗",
+        timestamp="2026-12-19T13:18:41", reason=REASON_WEEKEND,
+        dedupe_key="dingtalk:chat-1:m1",
+    )
+    store._offhours_todo_repo.upsert_unanswered(
+        platform="dingtalk", chat_id="chat-1", msg_id="m1",
+        dedupe_key="dingtalk:chat-1:m1", msg_timestamp="2026-12-19T13:18:41",
+    )
+
+    ok, kind, err = service._create_for_item(
+        item, ctx, {"self-oid"}, now=datetime(2026, 12, 19, 13, 20, tzinfo=TZ),
+    )
+
+    assert ok and kind == "already_replied" and not err
+    adapter.todo_task_create.assert_not_called()      # 不建待办
+    adapter.chat_message_send.assert_not_called()       # 不发回执
+    assert store._offhours_todo_repo.get_unanswered_by_key(
+        "dingtalk:chat-1:m1")["status"] == "replied_later"
+
+
 def test_create_proceeds_when_conversation_recheck_finds_no_reply(tmp_path):
     """复核确认未回复 → 正常建单 + 发回执（复核不能误杀正常待办）。"""
     store = _make_store(tmp_path)

@@ -489,12 +489,15 @@ class OffhoursTodoService:
         fn = getattr(adapter, "chat_message_list_conversation", None)
         if not callable(fn):
             return False, "no_conversation_api"
-        # 从留言时间的下一分钟开始拉（覆盖留言本身之后的全部回复）
+        # 从留言时刻本身开始拉，**不能**加分钟缓冲：
+        # 单会话接口按秒返回，下面两个复核函数已用 ts <= since_ts 排除留言自己；
+        # 2026-12-19 实测 AI 在留言后 28 秒就给出账密答复，+1 分钟起点（13:19:41）
+        # 把 13:19:09 的答复切掉 → 已闭环消息仍建待办 + 对外发「稍后回复」回执。
         try:
             base = datetime.fromisoformat(item.timestamp.replace("Z", "+00:00"))
         except ValueError:
             base = None
-        since = (base + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S") if base else ""
+        since = base.strftime("%Y-%m-%d %H:%M:%S") if base else ""
         if not since:
             return False, "bad_timestamp"
         tz = resolve_tz(self.cfg.timezone)

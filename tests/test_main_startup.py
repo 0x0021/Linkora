@@ -59,7 +59,10 @@ class TestMainEntry:
     @patch("os.path.exists", return_value=False)  # 跳过 PID 文件检查
     @patch("src.platform.core.LinkoraEngine")
     @patch("src.platform.lifecycle.load_config")
-    def test_main_minimal_start(self, mock_load, mock_ai, mock_exists):
+    # 版本自检会启动 daemon 线程跑 npm install 等 subprocess，
+    # 线程泄漏到后续测试会抢用 monkeypatch 的 subprocess.run（测试污染）。
+    @patch("src.utils.cli_version_checker.start_cli_version_check")
+    def test_main_minimal_start(self, mock_vercheck, mock_load, mock_ai, mock_exists):
         mock_config = MagicMock()
         mock_config.web.port = 8888
         mock_config.poller.enabled = False

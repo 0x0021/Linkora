@@ -282,6 +282,15 @@ class LLMAgent:
         self._tl.last_rag_empty = val
 
     @property
+    def _last_rag_query(self) -> str:
+        """本轮清洗后的 RAG query（无实义追问已回溯上文话题），供 fallback 复用。"""
+        return getattr(self._tl, "last_rag_query", "")
+
+    @_last_rag_query.setter
+    def _last_rag_query(self, val: str) -> None:
+        self._tl.last_rag_query = val
+
+    @property
     def _rq_id(self) -> int | None:
         return getattr(self._tl, "rq_id", None)
 

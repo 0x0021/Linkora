@@ -84,16 +84,75 @@ def _normalize_history_asc(history: list) -> list:
     return history
 
 
+# 无实义追问/纯回应：本身不含信息需求，单独拿去检索只会捞到弱相关文档。
+# 【2026-12-20 事故】无实义追问被当 query 裸检索，向量 0 条后降阈值 0.35
+# 捞到不相关教程，LLM 据此编造服务台电话/邮箱。
+# 这些整句模式只认「整条消息就是追问/回应」，不误伤「VPN 什么原因」这类含实体的查询。
+# 实体词：与 rag._ENTITY_HINTS 同口径（本地副本避免与 rag.py 循环 import）。
+# 含这些词的短句视为有信息需求，不做追问回溯。
+_FOLLOWUP_ENTITY_HINTS = frozenset((
+    "打印机", "VPN", "wifi", "无线网络", "账号", "密码", "ip", "审批", "流程",
+    "申请", "文档", "规范", "指南", "教程", "制度", "手册", "服务器", "考勤",
+    "员工手册", "邮箱", "srm", "u9", "crm", "mes", "oa", "网", "系统",
+))
+
+_FOLLOWUP_WHOLE = (
+    _re.compile(r'^(?:那)?(?:为什么|什么原因呢?|怎么(?:回事|了|弄|办)?|为什么呀?)'),
+    _re.compile(r'^(?:是吗|对吗|真的吗|确定吗|然后呢|那呢|所以呢|怎么说)[？?！!。.~\s]*$'),
+    _re.compile(r'^(?:应该|可能|大概)?(?:就是|是)?[^，。！？\n]{0,10}(?:被清了|过期了|没了|关了|改了|变了|好了|可以了|行)(?:了)?[？?！!。.~\s]*$'),
+    _re.compile(r'^(?:哦+|嗯+)?(?:懂了|明白了|好的|收到|谢谢|ok|OK)[？?！!。.~\s]*$'),
+)
+
+
+def _is_meaningless_followup(query: str) -> bool:
+    """是否为无实义追问/纯回应（自身不含可检索的信息需求）。"""
+    q = (query or '').strip()
+    if not q or len(q) > 12:
+        return False
+    # 含实体词 → 视为有信息需求，不回溯
+    if any(w in q.lower() for w in _FOLLOWUP_ENTITY_HINTS):
+        return False
+    return any(p.match(q) for p in _FOLLOWUP_WHOLE)
+
+
+def _last_user_topic(history: list | None) -> str:
+    """回溯历史最近一条有实义的用户消息（作为追问的话题锚）。"""
+    if not history:
+        return ''
+    for h in reversed(history):
+        if getattr(h, 'role', None) != 'user':
+            continue
+        content = getattr(h, 'content', '')
+        if not isinstance(content, str):
+            continue
+        content = content.strip()
+        if len(content) < 4:
+            continue
+        # 跳过图片占位/纯筛选卡片；跳过同样是无实义的追问
+        if content.startswith('[图片消息]') or _is_meaningless_followup(content):
+            continue
+        return content
+    return ''
+
+
 def _sanitize_rag_query(query: str, history: list | None = None) -> str:
-    """清洗 RAG 检索用 query：若消息是抱怨/追问，提取真实信息需求。
+    """清洗 RAG 检索用 query：若消息是抱怨/无实义追问，回溯真实信息需求。
 
     策略：
-    1. 检测是否为抱怨/追问消息
-    2. 是 → 剥离抱怨文本，保留核心关键词
-    3. 关键词不足 → 回溯历史消息获取原始问题
+    1. 抱怨消息 → 剥离抱怨文本，保留核心关键词；不足则回溯历史
+    2. 无实义追问（「什么原因呢」「应该就是被清了」）→ 回溯上一轮用户话题，
+       避免拿零信息短句裸检索，降阈值后捞到弱相关文档诱发编造
+    3. 其余 → 原样返回
     """
     if not query or len(query) < 3:
         return query
+
+    # 无实义追问优先：整句就是追问/回应，必须继承上文话题再检索
+    if _is_meaningless_followup(query):
+        topic = _last_user_topic(history)
+        if topic:
+            logger.info("[RAG query] 无实义追问回溯话题: %r → %r", query[:40], topic[:60])
+            return topic
 
     is_complaint = any(p.search(query) for p in _COMPLAINT_PATTERNS)
     if not is_complaint:
@@ -187,6 +246,9 @@ class PromptBuilder:
         agent._last_kb_citations_raw = []
 
         query = _sanitize_rag_query(message.content.strip(), history)
+        # 供三级递进 fallback 复用清洗后的 query：无实义追问（「什么原因呢」）
+        # 降级重搜时必须带上文话题，不能拿裸短句检索（2026-12-20 事故根因）。
+        agent._last_rag_query = query
         max_input_tokens = agent._max_input_tokens
 
         # ★ 严格问答模式：开启后强制检索知识库（覆盖 rag_auto_inject / rag_intent_only），
@@ -244,6 +306,13 @@ class PromptBuilder:
                 sender_id=getattr(message, "sender_id", "") or "",
                 sender_name=getattr(message, "sender_name", "") or "",
             )
+            # 档案里的真实字段（工号/邮箱等）是输出侧接地校验的白名单来源：
+            # 不能让「回复里出现对方真实邮箱」被误判为编造。
+            if _contact_result.injected and _contact_result.block:
+                agent._last_kb_relevant_knowledge = (
+                    (getattr(agent, "_last_kb_relevant_knowledge", "") or "")
+                    + "\n" + _contact_result.block
+                )
 
         # 历史消息分层处理：近期完整保留 + 早期摘要
         tiered_history = agent._apply_history_tiering(history)

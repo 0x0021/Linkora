@@ -954,6 +954,14 @@ def enforce_brevity(agent: Any, reply: str) -> str:
         reply, kb_context=kb_context, rag_empty=rag_empty, hide_citation=hide_citation,
         incoming_text=incoming_text,
     )
+    # 精确事实接地校验：回复里的电话/邮箱/审批名/URL/IP/文档引用必须能在本轮
+    # 可信来源（知识库原文 + 对方档案 + 用户本轮消息）里逐字找到，否则剥离。
+    # 这是防编造的代码层硬兜底——软 prompt 在弱模型 + 降级注入块压力下会被无视
+    # （2026-12-20 VPN 事故：编造服务台电话 / 邮箱 / 不存在的审批名）。
+    trusted_text = "\n".join(p for p in (kb_context, incoming_text) if p)
+    if trusted_text:
+        from src.llm.fact_grounding import strip_ungrounded_facts
+        reply, _dropped = strip_ungrounded_facts(reply, trusted_text)
     adv = None
     if agent is not None and hasattr(agent, "config"):
         adv = getattr(agent.config, 'advanced', None)

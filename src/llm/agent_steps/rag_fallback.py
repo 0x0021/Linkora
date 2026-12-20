@@ -50,8 +50,13 @@ def apply_rag_empty_fallback(
                         agent._rag_min_similarity, fallback_sim,
                         agent._rag_max_results, agent._rag_fallback_max_results)
             from src.llm.rag_inject import inject_rag_knowledge
+            # 【2026-12-20】复用 prompt_builder 清洗后的 query：无实义追问已回溯
+            # 上文话题（「应该被清了」→「VPN 连不上」），降级重搜不能再用裸短句。
+            _fallback_query = (
+                getattr(agent, "_last_rag_query", "") or message.content
+            )
             _new_sys, _result = inject_rag_knowledge(
-                query=message.content,
+                query=_fallback_query,
                 system_content="",
                 agent=agent,
                 rag_auto_inject=True,
@@ -61,15 +66,37 @@ def apply_rag_empty_fallback(
                 override_max_results=agent._rag_fallback_max_results,
             )
             if _result.relevant_knowledge:
-                # 降级找到结果：以独立 system 消息注入
+                # 降级找到结果：以独立 system 消息注入。
+                # 【2026-12-20 防编造】降级重搜是把阈值从 0.5 降到 0.35 捞来的低置信
+                # 结果，主题常常与当前问题无关（无实义追问 → 捞到不相关教程）。
+                # 此前措辞「请优先参考」+ 主 RAG 的「唯一事实来源/必须给细节」
+                # 叠加，诱导 LLM 拿通用常识编造出知识库根本没有的服务台电话、
+                # 邮箱、审批名。改为显式降权：只允许引用其中明确写出的内容，
+                # 禁止据此推断/补充未写明的精确事实，主题不符时按未收录处理。
                 fallback_block = (
-                    "【降级重搜结果】以下知识通过降低相似度二次检索获得，请优先参考：\n\n"
+                    "【降级重搜结果·低置信】以下内容是在常规检索无结果后，"
+                    "通过大幅降低相似度阈值（0.35）勉强召回的片段，"
+                    "相关度低、主题可能不符，**仅供参考，不可当作权威依据**：\n\n"
                     + _result.relevant_knowledge
+                    + "\n\n【降级结果使用规则·最高优先级】\n"
+                    "1. 只能逐字引用上面片段中**明确写出**的事实；"
+                    "片段里没写的电话、邮箱、审批名、网址、IP、流程路径等"
+                    "一律不得补充、推断或凭常识补全。\n"
+                    "2. 若片段主题与对方当前问题不符，直接按「知识库未收录相关信息」"
+                    "自然回应，不要硬套用片段内容作答。\n"
+                    "3. 严禁编造任何联系方式、审批流程名、文档引用或「相关度XX%」。"
                 )
                 messages.insert(1, {"role": "system", "content": fallback_block})
+                # 同步给输出侧 sanitize_reply 做精确事实接地校验：
+                # 降级注入的内容同样属于「本轮可信来源」，真实写出的事实不应被剥离；
+                # 但回复里出现、而来源里没有的电话/邮箱/审批名会被判为编造并清除。
+                agent._last_kb_relevant_knowledge = (
+                    (getattr(agent, "_last_kb_relevant_knowledge", "") or "")
+                    + "\n" + _result.relevant_knowledge
+                )
                 agent._last_rag_empty = False
                 agent._tl.rag_empty_fallback_level = 0
-                logger.info("[RAG三级递进] 第1级降阈值重搜命中，已注入 %d 字符",
+                logger.info("[RAG三级递进] 第1级降阈值重搜命中，已注入 %d 字符（低置信）",
                             len(_result.relevant_knowledge))
             else:
                 # 降级无结果 -> 进入第 2 级引导追问。

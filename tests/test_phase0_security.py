@@ -134,3 +134,103 @@ def test_block_until_persists_beyond_window():
         assert web_api._auth_rate_allowed(ip) is False
     finally:
         web_api._AUTH_FAILS.clear()
+
+
+# ---------------------------------------------------------------------------
+# T4 — 过期 JWT 不得吃掉登录失败额度（2026-12-21 登录 429 事故回归）
+# ---------------------------------------------------------------------------
+def _auth_request(ip: str):
+    from starlette.requests import Request
+
+    return Request({
+        "type": "http",
+        "method": "GET",
+        "path": "/api/stats",
+        "headers": [(b"authorization", b"Bearer any-token")],
+        "client": (ip, 12345),
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("testserver", 80),
+    })
+
+
+def test_expired_jwt_does_not_consume_login_quota():
+    """过期令牌是正常会话事件；页面刷新时的并发 401 不得把 IP 锁死。"""
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+
+    web_api._AUTH_FAILS.clear()
+    ip = "203.0.113.55"
+    try:
+        with patch("web.api._get_cfg") as get_cfg, \
+                patch("web.auth_middleware._token_manager.verify_token") as verify:
+            get_cfg.return_value = SimpleNamespace(
+                web=SimpleNamespace(auth_enabled=True)
+            )
+            verify.side_effect = HTTPException(status_code=401, detail="Token expired")
+            for _ in range(web_api._AUTH_MAX_FAILS + 2):
+                resp = web_api._require_basic_auth(_auth_request(ip))
+                assert resp.status_code == 401
+        assert ip not in web_api._AUTH_FAILS
+        assert web_api._auth_rate_allowed(ip) is True
+    finally:
+        web_api._AUTH_FAILS.clear()
+
+
+def test_invalid_signature_jwt_still_counts_toward_login_quota():
+    """签名非法属于真实可疑失败，仍须计入 IP 额度（不削弱爆破防护）。"""
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+
+    web_api._AUTH_FAILS.clear()
+    ip = "203.0.113.56"
+    try:
+        with patch("web.api._get_cfg") as get_cfg, \
+                patch("web.auth_middleware._token_manager.verify_token") as verify:
+            get_cfg.return_value = SimpleNamespace(
+                web=SimpleNamespace(auth_enabled=True)
+            )
+            verify.side_effect = HTTPException(
+                status_code=401, detail="Token verification failed"
+            )
+            for _ in range(web_api._AUTH_MAX_FAILS):
+                resp = web_api._require_basic_auth(_auth_request(ip))
+                assert resp.status_code == 401
+        assert web_api._auth_rate_allowed(ip) is False
+    finally:
+        web_api._AUTH_FAILS.clear()
+
+
+def test_successful_login_clears_prior_failures():
+    """密码输对后清除残留失败计数，避免下一次输错立即触发 429。"""
+    from unittest.mock import MagicMock
+    from fastapi.testclient import TestClient
+
+    web_api._AUTH_FAILS.clear()
+    # TestClient 的默认连接 IP 即 "testclient"，须与 _client_ip() 取值一致
+    ip = "testclient"
+    account_key = f"{ip}|admin"
+    try:
+        web_api._auth_record_fail(ip)
+        web_api._auth_record_fail(account_key)
+        with patch("web.api._get_cfg") as get_cfg, \
+                patch("web.api._auth_check", return_value=True), \
+                patch("web.auth_middleware.login") as jwt_login:
+            cfg = MagicMock()
+            cfg.web.auth_enabled = True
+            cfg.web.auth_username = "admin"
+            cfg.web.auth_password = "testpass"
+            get_cfg.return_value = cfg
+            jwt_login.return_value = {
+                "access_token": "test-token", "token_type": "bearer", "role": "admin"
+            }
+            client = TestClient(web_api.app)
+            resp = client.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "testpass"},
+            )
+            assert resp.status_code == 200
+        assert ip not in web_api._AUTH_FAILS
+        assert account_key not in web_api._AUTH_FAILS
+    finally:
+        web_api._AUTH_FAILS.clear()

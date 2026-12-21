@@ -395,6 +395,16 @@ def _auth_record_fail(key: str) -> None:
             entry["block_until"] = now + _AUTH_BLOCK_SECONDS
 
 
+def _auth_clear_fail(key: str) -> None:
+    """登录成功后清除该维度的失败计数（IP 或 "IP|username"）。
+
+    否则用户输错几次后即使输对，残留计数仍会让下一次输错立即触发 429，
+    表现为「密码明明对了却登不上」。
+    """
+    with _AUTH_FAIL_LOCK:
+        _AUTH_FAILS.pop(key, None)
+
+
 def _auth_check(username: str, password: str, cfg) -> bool:
     """校验用户名与密码，恒定时间比对避免时序侧信道。
 
@@ -605,7 +615,12 @@ def _require_basic_auth(request: Request) -> JSONResponse | None:
             return None  # JWT 认证成功，直接放行
         except HTTPException as e:
             logger.warning("JWT auth 失败: %s", sanitize_log_message(str(e)))
-            _auth_record_fail(ip)
+            # 【修复 2026-12-21】令牌过期是正常会话生命周期事件，不是登录爆破：
+            # 前端刷新页面时多个并发请求会同时收到 401 Token expired，若逐个
+            # 计入 IP 失败额度，5 次额度瞬间被吃光，用户再点登录就是 429，
+            # 表现为「登录失败」。只对签名非法/令牌吊销等真实可疑失败计数。
+            if e.status_code != 401 or "expired" not in str(e.detail).lower():
+                _auth_record_fail(ip)
             return JSONResponse(status_code=e.status_code, content={"detail": e.detail})
         except Exception as e:
             logger.warning("JWT 验证异常: %s", sanitize_log_message(str(e)))
@@ -828,9 +843,11 @@ async def login(request: Request):
             _auth_record_fail(ip)
             return JSONResponse(status_code=401, content={"detail": "Invalid username or password"})
 
-        # 登录成功，生成 JWT
+        # 登录成功，生成 JWT；同时清掉本账号此前输错留下的失败计数
         try:
             result = jwt_login(username, password)
+            _auth_clear_fail(ip)
+            _auth_clear_fail(f"{ip}|{username}")
             return JSONResponse(content=result)
         except Exception as e:
             logger.error("JWT 生成失败: %s", e)
@@ -875,9 +892,11 @@ async def login(request: Request):
                 _auth_record_fail(account_key)
                 return JSONResponse(status_code=401, content={"detail": "Invalid username or password"})
 
-            # 登录成功，生成 JWT
+            # 登录成功，生成 JWT；同时清掉本账号此前输错留下的失败计数
             from web.auth_middleware import login as jwt_login
             result = jwt_login(username, password)
+            _auth_clear_fail(ip)
+            _auth_clear_fail(account_key)
             return JSONResponse(content=result)
 
         except Exception as e:

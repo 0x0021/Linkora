@@ -21,10 +21,10 @@ classifiers = [
 # 注意：pytest / pytest-cov / pytest-timeout 属于测试期依赖，只出现在下面的 dev extra。
 dependencies = [
     # ---- 配置 / 环境 ----
-    "PyYAML==6.0.4",
+    "PyYAML==6.0.5",
     "pydantic==2.14.4",
     "python-dotenv==1.2.4",
-    "platformdirs==4.14.10",
+    "platformdirs==4.16.0",
     # ---- LLM / 嵌入模型 ----
     # openai/ST/hf-hub 维持 2.x/5.x/1.x：3.x/6.x/2.x 是破坏性大版本
     # （openai 3.x 私有 httpx2.Client、ST 6.x encode 返回联合类型），详见
@@ -35,10 +35,10 @@ dependencies = [
     "huggingface_hub==1.33.0",
     "tokenizers==0.23.3",
     # ---- Web 服务 ----
-    "fastapi==0.167.0",
-    "uvicorn==0.56.0",
+    "fastapi==0.168.3",
+    "uvicorn==0.58.0",
     "jinja2==3.1.6",
-    "python-multipart==0.0.34",
+    "python-multipart==0.0.36",
     "pyjwt==2.15.1",
     # ---- 向量检索 / OCR ----
     "faiss-cpu==1.16.1",
@@ -50,7 +50,7 @@ dependencies = [
     # 复用已有旧 urllib3（<2.0）时，poolmanager(≥2.0) 与 connectionpool.PoolKey(<2.0)
     # 被解析成不同版本，触发 `PoolKey.__new__() got an unexpected keyword argument
     # 'key_pool_classes_by_scheme'`，使所有走 SSRF 钉 IP 的工具崩溃（见 issue #46）。
-    "urllib3==2.8.0",
+    "urllib3==2.8.1",
     "jieba==0.42.1",
     "regex==2026.12.10",
     "rapidocr-onnxruntime==1.4.4",
@@ -84,17 +84,17 @@ dependencies = [
     # （两份锁历史漂移：requirements.lock 已 4.1.1、uv.lock 仍 2.9.2）。
     # 项目只用 html.parser + 基础 select，不依赖 4.0 改变语义的 <template>/<iframe>
     # 边界行为，无破坏性影响。
-    "soupsieve==4.1.4",
+    "soupsieve==4.1.5",
     # opentelemetry-api 是 fastapi 的传递依赖，uv.lock 停在 1.45.1，命中
     # Dependabot #52（traceparent 解析二次时间复杂度 DoS），钉到修复版 1.45.2。
-    "opentelemetry-api==1.46.1",
+    "opentelemetry-api==1.46.2",
 ]
 
 [project.optional-dependencies]
 # 开发/CI 期依赖，同样钉版：ruff 版本会直接影响 lint 结果，pytest 版本影响用例行为，
 # 不钉版会导致「本地绿、CI 红」。pytest* 三项必须与 requirements.txt 的测试段保持同版本。
 dev = [
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "pyright==1.1.414",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",

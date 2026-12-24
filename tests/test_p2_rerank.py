@@ -209,6 +209,21 @@ def test_local_model_path_resolved_offline(tmp_path):
         assert rerank_mod._resolve_local_model_path("BAAI/not-present") == "BAAI/not-present"
 
 
+def test_get_reranker_uses_resolved_local_path(tmp_path):
+    """get_reranker 确实把 HF repo id 解析为本地路径后再交给 CrossEncoder。"""
+    model_dir = tmp_path / "data" / "models" / "bge-reranker-base"
+    model_dir.mkdir(parents=True)
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
+    fake_cls = MagicMock(return_value=_FakeReranker([0.9]))
+    with (
+        patch("src.paths.get_app_root", return_value=tmp_path),
+        patch("sentence_transformers.CrossEncoder", fake_cls),
+    ):
+        assert rerank_mod.get_reranker("BAAI/bge-reranker-base", offline=True) is not None
+    assert fake_cls.call_args.args[0] == str(model_dir)
+    assert fake_cls.call_args.kwargs["local_files_only"] is True
+
+
 def test_rerank_pair_includes_source_title():
     """标题参与 cross-encoder 打分，提升「在哪里 → 地址/入口」类命中。"""
     results = [{"content": "http://10.2.80.113/U9C", "source": "内部系统地址", "score": 0.6}]
@@ -240,3 +255,7 @@ def test_search_top_k_decoupled_from_display_limit():
     style.retrieve_relevant_knowledge(agent, "VPN 配置")
     assert seen["top_k"] >= 10
     assert len(agent._last_kb_citations_raw) == 1
+
+    agent._rerank_top_k = 20
+    style.retrieve_relevant_knowledge(agent, "VPN 配置")
+    assert seen["top_k"] == 20

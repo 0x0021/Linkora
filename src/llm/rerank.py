@@ -80,6 +80,26 @@ def _is_local_model_path(model: str) -> bool:
     )
 
 
+def _resolve_local_model_path(model: str) -> str:
+    """离线模式下把 HF repo id 解析到项目随附的本地模型目录。
+
+    配置保留标准写法 ``BAAI/bge-reranker-base``，部署时在 ``data/models/<短名>``
+    放置同一份模型；这样离线环境无需改配置即可加载，避免重排长期静默降级为
+    原始顺序（表现为知识库明明有答案却召回无关文档）。
+    """
+    if _is_local_model_path(model):
+        return model
+    try:
+        from src.paths import get_app_root
+
+        local_dir = get_app_root() / "data" / "models" / model.split("/")[-1]
+        if (local_dir / "config.json").is_file():
+            return str(local_dir)
+    except OSError as e:
+        logger.debug("[rerank] 本地模型探测失败，沿用原 model=%s: %s", model, e)
+    return model
+
+
 def _resolve_rerank_device() -> str:
     """重排模型的推理设备，跟随 ``embedding.device`` 配置。
 
@@ -108,6 +128,7 @@ def get_reranker(model: str, offline: bool = False):
     返回 CrossEncoder 实例；加载失败 / 依赖缺失时返回 ``None``。
     任何异常都被吞掉并返回 ``None``，调用方据此降级为原始顺序。
     """
+    model = _resolve_local_model_path(model)
     state = _reranker_state
 
     # 已成功加载 → 直接返回缓存
@@ -196,16 +217,13 @@ def rerank(
         return _maybe_truncate(work, top_k)
 
     try:
+        pairs = [(query, _rerank_text(r)) for r in candidate]
         if timeout and timeout > 0:
             deadline = time.monotonic() + timeout
-            pairs = [(query, (r.get("content") or "")) for r in candidate]
             # 预估超时：若单条预测已明显超期则直接降级（避免阻塞主链路）
             if time.monotonic() > deadline:
                 return _maybe_truncate(work, top_k)
-            scores = reranker.predict(pairs, show_progress_bar=False)  # type: ignore[attr-defined]
-        else:
-            pairs = [(query, (r.get("content") or "")) for r in candidate]
-            scores = reranker.predict(pairs, show_progress_bar=False)  # type: ignore[attr-defined]
+        scores = reranker.predict(pairs, show_progress_bar=False)  # type: ignore[attr-defined]
 
         # 关联重排分并降序排序（保留原始 score 字段不变）
         indexed = sorted(
@@ -223,6 +241,19 @@ def rerank(
         # 重排失败绝不阻断 RAG 主链路，降级为原始顺序
         logger.warning("[rerank] 重排失败，降级为原始顺序: %s", e)
         return _maybe_truncate(work, top_k)
+
+
+def _rerank_text(r: dict) -> str:
+    """标题 + 正文一起送入 cross-encoder。
+
+    标题是「在哪里 → 地址/入口」这类意图的关键信号；纯 URL 清单正文往往
+    不含「登录界面」等用户用词，只靠正文打分容易输给讲权限审批的文档。
+    """
+    source = (r.get("source") or "").strip()
+    content = (r.get("content") or "").strip()
+    if source and not content.startswith(source):
+        return f"{source}\n{content}"
+    return content
 
 
 def _maybe_truncate(results: list[dict], top_k: int | None) -> list[dict]:

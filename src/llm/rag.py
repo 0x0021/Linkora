@@ -333,10 +333,19 @@ def retrieve_relevant_knowledge(
         if not kb_tool:
             return "", None
 
+        # 召回窗口与展示条数解耦：config 的 rag_max_results=1 只限制最终注入条数，
+        # 不应把候选也截成 1 条（否则重排无候选可排，top1 稍有偏差就会答「没查到」）。
+        from src.tools.utils import safe_int
+
+        search_top_k = max(
+            max_res,
+            safe_int(getattr(agent, "_rerank_top_k", 0), 0),
+            10,
+        )
         # 调用知识库搜索（收紧门槛）；复用调用方已算好的 query 向量，避免重复 embed
         result = kb_tool.search(
             query=query, query_embedding=query_embedding,
-            top_k=max_res, min_similarity=min_sim,
+            top_k=search_top_k, min_similarity=min_sim,
         )
         if not result.get("success") or not result.get("results"):
             return "", None

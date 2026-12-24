@@ -195,3 +195,48 @@ def test_style_rerank_exception_degrades_to_original():
     assert best == 0.9
     assert agent._last_kb_citations_raw[0].source == "VPN手册"
     assert "【相关知识】" in text
+
+
+def test_local_model_path_resolved_offline(tmp_path):
+    """离线模式下 HF repo id 自动映射到随部署提供的本地模型目录。"""
+    model_dir = tmp_path / "data" / "models" / "bge-reranker-base"
+    model_dir.mkdir(parents=True)
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
+    with patch("src.paths.get_app_root", return_value=tmp_path):
+        assert rerank_mod._resolve_local_model_path("BAAI/bge-reranker-base") == str(model_dir)
+    assert rerank_mod._resolve_local_model_path("./my/model") == "./my/model"
+    with patch("src.paths.get_app_root", return_value=tmp_path):
+        assert rerank_mod._resolve_local_model_path("BAAI/not-present") == "BAAI/not-present"
+
+
+def test_rerank_pair_includes_source_title():
+    """标题参与 cross-encoder 打分，提升「在哪里 → 地址/入口」类命中。"""
+    results = [{"content": "http://10.2.80.113/U9C", "source": "内部系统地址", "score": 0.6}]
+    captured = {}
+
+    class _CaptureReranker:
+        def predict(self, pairs, show_progress_bar=False):
+            captured["pairs"] = pairs
+            return [0.9]
+
+    with patch.object(rerank_mod, "get_reranker", return_value=_CaptureReranker()):
+        rerank_mod.rerank("U9登录界面在哪里", results)
+    assert captured["pairs"] == [("U9登录界面在哪里", "内部系统地址\nhttp://10.2.80.113/U9C")]
+
+
+def test_search_top_k_decoupled_from_display_limit():
+    """rag_max_results=1 时召回窗口仍扩大，展示条数仍按配置限制。"""
+    agent = _FakeAgent(_sample_results(), rerank_enabled=False)
+    agent._rag_max_results = 1
+    tool = agent.tool_router._tools["kb_search"]
+    orig_search = tool.search
+    seen = {}
+
+    def _spy(**kwargs):
+        seen.update(kwargs)
+        return orig_search(**kwargs)
+
+    tool.search = _spy
+    style.retrieve_relevant_knowledge(agent, "VPN 配置")
+    assert seen["top_k"] >= 10
+    assert len(agent._last_kb_citations_raw) == 1

@@ -170,7 +170,7 @@ class TestRagGatingBehavior:
         assert "【相关知识】\n" not in sp
 
     def test_recall_layer_tightens_threshold_and_count(self):
-        """召回层：自动注入应把门槛收紧到配置值（0.6 / 1 条），而非旧值 0.3 / 3 条。"""
+        """召回层：相似度门槛收紧到配置值（0.6），召回窗口与展示条数解耦。"""
         router = _FakeToolRouter()
         a = _make_agent(rag_intent_only=False, rag_min_similarity=0.6, rag_max_results=1)
         a.tool_router = router
@@ -179,7 +179,8 @@ class TestRagGatingBehavior:
         assert len(router.calls) == 1
         call = router.calls[0]
         assert call["min_similarity"] == 0.6
-        assert call["top_k"] == 1
+        # 召回窗口扩大供重排挑选；最终注入条数仍由 _rag_max_results=1 限制
+        assert call["top_k"] >= 10
 
     def test_only_top1_result_injected_when_rag_max_results_is_1(self):
         a = _make_agent(rag_intent_only=False, rag_max_results=1, rag_min_similarity=0.5)

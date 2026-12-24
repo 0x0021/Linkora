@@ -152,6 +152,67 @@ class TestKbPipelineE2E:
         assert qbody["results"], "上传内容应被检索命中"
         assert any(content[:10] in r["content"] for r in qbody["results"])
 
+    def test_query_uses_hybrid_search_and_keeps_exact_fulltext_hit(self, e2e_db, e2e_config, monkeypatch):
+        """/api/kb/query 与对话侧同源：精确问答块不被高余弦泛泛文档压过。"""
+        import math
+        from fastapi.testclient import TestClient
+        from web.api import app
+
+        class _ControlledEmbeddingClient:
+            DIM = 64
+
+            def __init__(self):
+                self.mode = "doc"
+
+            def embed(self, text):
+                v = [0.0] * self.DIM
+                if self.mode == "query":
+                    v[0] = 1.0
+                elif "U9登录界面在哪里" in text:
+                    v[0], v[1] = 0.3, math.sqrt(1 - 0.3 ** 2)
+                else:
+                    v[0], v[1] = 0.6, math.sqrt(1 - 0.6 ** 2)
+                return v
+
+            def embed_with_retry(self, text, max_retries=3):
+                return self.embed(text)
+
+        embed_client = _ControlledEmbeddingClient()
+        monkeypatch.setattr("web.api._get_embedding_client", lambda _cfg: embed_client)
+        client = TestClient(app)
+
+        # 高余弦但与问题无关的泛泛文档
+        resp = client.post("/api/kb/documents", json={
+            "title": "Windows 共享访问教程",
+            "doc_type": "markdown",
+            "source": "本地上传",
+            "content": "Windows 共享访问教程：登录系统设置，输入共享地址 \\\\10.0.60.2 访问共享文件夹。",
+        })
+        assert resp.status_code == 200, resp.text
+        # 向量余弦略低、但逐字命中问题的精确问答块（source 需区分，避免 upsert 合并不同文档）
+        resp = client.post("/api/kb/documents", json={
+            "title": "内部系统导航手册",
+            "doc_type": "markdown",
+            "source": "系统导航",
+            "content": "Q: U9登录界面在哪里?\nA: U9 内网地址：http://10.2.80.113/U9C/",
+        })
+        assert resp.status_code == 200, resp.text
+
+        embed_client.mode = "query"
+        q = client.post("/api/kb/query", json={
+            "query": "U9登录界面在哪里，，AI助手帮忙回复下",
+            "top_k": 1,
+            "min_similarity": 0.5,
+        })
+        assert q.status_code == 200, q.text
+        results = q.json()["results"]
+        assert len(results) == 1
+        assert "http://10.2.80.113/U9C/" in results[0]["content"]
+        assert results[0]["_strong_fulltext"] is True
+        assert results[0]["title"] == "内部系统导航手册"
+        # 全文归一化分低于向量阈值 0.5，靠强全文豁免放行，且未改写原始 score
+        assert 0 < results[0]["similarity"] < 0.5
+
     def test_stats_reflects_uploaded_doc(self, e2e_db, e2e_config, fake_embedding):
         from fastapi.testclient import TestClient
         from web.api import app

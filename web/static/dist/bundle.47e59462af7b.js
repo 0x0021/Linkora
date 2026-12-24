@@ -359,7 +359,7 @@
                 <h3>\u68C0\u7D22\u5931\u8D25</h3>
                 <p>${a?.message||"\u8BF7\u7A0D\u540E\u518D\u8BD5"}</p>
             </div>
-        `;return}let i=a.results||[];if(i=i.filter(o=>(o.similarity||0)>=s),i.length===0){n.innerHTML=`
+        `;return}const i=a.results||[];if(i.length===0){n.innerHTML=`
             <div class="empty-state">
                 <div class="empty-icon">${iconize("\u{1F50D}")}</div>
                 <h3>\u672A\u627E\u5230\u76F8\u5173\u5185\u5BB9</h3>
@@ -376,7 +376,7 @@
                     <div class="search-result-header">
                         <span class="search-result-rank">#${l+1}</span>
                         <span class="search-result-title">${escapeHtml(o.title)}</span>
-                        <span class="search-result-score">${(o.similarity*100).toFixed(1)}%</span>
+                        <span class="search-result-score">${(o.similarity*100).toFixed(1)}%${o._strong_fulltext?" \xB7 \u7CBE\u786E\u547D\u4E2D":""}</span>
                     </div>
                     <div class="search-result-content">${escapeHtml(o.content)}</div>
                     <div class="similarity-bar">
@@ -1271,4 +1271,4 @@
                 <div class="sim-alert-text">\u6B64\u6D88\u606F\u5DF2\u88AB\u5904\u7406\u8FC7\uFF08\u53BB\u91CD\u547D\u4E2D\uFF09</div>
             </div>
         `),s+=_buildReplyCardHtml(e),_setSimulateBanner(s),_setCardBody("route",_buildRouteCardBody(e)),_setCardBody("tools",_buildToolsCardBody(e)),_setCardBody("evidence",_buildEvidenceCardBody(e));const n=document.querySelector(".sim-card-tools .sim-card-header");if(n){const a=n.querySelector(".sim-card-badge");if(a&&a.remove(),e.routed_tools&&e.routed_tools.length>0){const i=document.createElement("div");i.className="sim-card-badge",i.textContent=e.routed_tools.length,n.appendChild(i)}}t.innerHTML=""}
-//# sourceMappingURL=bundle.48d6d07a091d.js.map
+//# sourceMappingURL=bundle.47e59462af7b.js.map

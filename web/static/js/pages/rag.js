@@ -445,8 +445,9 @@ async function testRagSearch() {
         return;
     }
 
-    let results = result.results || [];
-    results = results.filter(r => (r.similarity || 0) >= threshold);
+    // 后端已按阈值与强全文命中规则完成筛选，前端不再二次按 similarity 截断：
+    // 精确问答块的全文归一化分常低于向量阈值，二次过滤会把它误砍掉。
+    const results = result.results || [];
 
     if (results.length === 0) {
         resultContainer.innerHTML = `
@@ -470,7 +471,7 @@ async function testRagSearch() {
                     <div class="search-result-header">
                         <span class="search-result-rank">#${i + 1}</span>
                         <span class="search-result-title">${escapeHtml(r.title)}</span>
-                        <span class="search-result-score">${(r.similarity * 100).toFixed(1)}%</span>
+                        <span class="search-result-score">${(r.similarity * 100).toFixed(1)}%${r._strong_fulltext ? ' · 精确命中' : ''}</span>
                     </div>
                     <div class="search-result-content">${escapeHtml(r.content)}</div>
                     <div class="similarity-bar">

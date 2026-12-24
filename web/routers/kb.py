@@ -497,6 +497,46 @@ async def reindex_all_kb():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+def _hybrid_kb_search(config, embed_client, query_text: str,
+                      top_k: int, min_similarity: float = 0.0) -> list[dict]:
+    """与对话侧同源的混合检索（向量 + 全文 RRF 融合）。
+
+    直接调 store._kb_repo.search_kb 只有向量一路，会把精确问答块漏掉：
+    全文归一化分常低于向量阈值，且纯向量排序里泛泛文档分更高。
+    命中项补齐前端展示所需的 title/url/similarity 字段；similarity 始终
+    保留原始 score，不因强全文命中而改写。
+    """
+    from src.tools.kb_search import KBSearchTool
+
+    store = _api.get_store()
+    query_embedding = embed_client.embed(query_text)
+    if not query_embedding:
+        raise HTTPException(status_code=500, detail="查询向量生成失败")
+
+    tool = KBSearchTool(
+        store=store,
+        embedding_config=config.embedding,
+        embedding_client=embed_client,
+    )
+    res = tool.search(
+        query=query_text,
+        top_k=top_k,
+        min_similarity=min_similarity,
+        query_embedding=query_embedding,
+    )
+    if res.get("error"):
+        raise HTTPException(status_code=500, detail=res["error"])
+
+    results = []
+    for r in res.get("results", []):
+        item = dict(r)
+        item.setdefault("title", item.get("source") or "未知文档")
+        item.setdefault("url", "")
+        item["similarity"] = float(r.get("score", 0) or 0)
+        results.append(item)
+    return results
+
+
 @router.post("/api/kb/query")
 async def kb_query(query: RagQuery):
     try:
@@ -506,15 +546,10 @@ async def kb_query(query: RagQuery):
                 raise HTTPException(status_code=400, detail="Embedding 未启用")
 
             embed_client = _api._get_embedding_client(config.embedding)
-
-            query_embedding = embed_client.embed(query.query)
-            if not query_embedding:
-                raise HTTPException(status_code=500, detail="查询向量生成失败")
-
-            store = _api.get_store()
-            results = store._kb_repo.search_kb(
-                query_embedding, top_k=query.top_k, min_similarity=query.min_similarity,
-                query_text=query.query)
+            results = _hybrid_kb_search(
+                config, embed_client, query.query,
+                top_k=query.top_k, min_similarity=query.min_similarity,
+            )
 
             return {
                 "success": True,
@@ -537,13 +572,8 @@ async def kb_chat(query: RagChatQuery):
                 raise HTTPException(status_code=400, detail="Embedding 未启用")
 
             embed_client = _api._get_embedding_client(config.embedding)
-
-            query_embedding = embed_client.embed(query.query)
-            if not query_embedding:
-                raise HTTPException(status_code=500, detail="查询向量生成失败")
-
-            store = _api.get_store()
-            results = store._kb_repo.search_kb(query_embedding, top_k=query.top_k)
+            results = _hybrid_kb_search(
+                config, embed_client, query.query, top_k=query.top_k)
 
             response = {
                 "success": True,

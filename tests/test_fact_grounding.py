@@ -52,6 +52,14 @@ class TestStripUngroundedFacts:
         assert "账号权限申请" in cleaned
         assert dropped == []
 
+    def test_动宾短语不被当成流程名剥离(self):
+        """「得走审批」是动作描述，误删会让句子变成「高权限，这个我做不了主」。"""
+        trusted = TRUSTED_KB + "\n导出调拨单属于高权限。\n"
+        reply = "导出调拨单属于高权限，得走审批，这个我做不了主。"
+        cleaned, dropped = strip_ungrounded_facts(reply, trusted)
+        assert "得走审批" in cleaned
+        assert dropped == []
+
     def test_来源里真实存在的邮箱不被误伤(self):
         trusted = TRUSTED_KB + "\n对方邮箱：user@example.com\n"
         reply = "我发邮件到 user@example.com 给你确认。"

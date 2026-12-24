@@ -44,6 +44,18 @@ _RE_CITATION = _re.compile(r'《[^》\n]+》')
 _RE_APPROVAL_TOKEN = _re.compile(r'([\u4e00-\u9fffA-Za-z]{2,12}(?:申请|审批))')
 _APPROVAL_CONTEXT = ('OA审批', '钉钉', '工作台', '审批', '走', '提交', '入口', '流程')
 
+# 动宾/助动短语是动作描述，不是流程名；误当精确事实剥离会破坏句子
+# （例：「高权限，得走审批」被删成「高权限，这个我做不了主」）。
+# 用精确集合而非宽泛动词前缀，避免误伤「开票申请」「发货申请」这类真流程名。
+_APPROVAL_ACTION_PHRASES = frozenset({
+    '得走审批', '需走审批', '需要走审批', '要走审批', '得先走审批', '先走审批', '走审批',
+    '得走申请', '需走申请', '需要走申请', '要走申请', '得先走申请', '先走申请', '走申请',
+    '需要审批', '需审批', '要审批', '应审批', '须审批', '得审批',
+    '需要申请', '需申请', '要申请', '应申请', '须申请', '得申请',
+    '提交审批', '提交申请', '发起审批', '发起申请', '通过审批', '通过申请',
+    '办理审批', '办理申请', '申请审批', '审批申请',
+})
+
 
 def _norm(s: str) -> str:
     """归一化：去空白，便于跨换行/空格逐字比对。"""
@@ -120,6 +132,8 @@ def strip_ungrounded_facts(reply: str, trusted_text: str) -> tuple[str, list[str
             line_end = len(reply)
         line = reply[line_start:line_end]
         if not any(sig in line for sig in _APPROVAL_CONTEXT):
+            continue
+        if name in _APPROVAL_ACTION_PHRASES:
             continue
         if not _has_token_in(trusted, name):
             ungrounded.append((name, 'inline'))

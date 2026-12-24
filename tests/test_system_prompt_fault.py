@@ -1,13 +1,14 @@
-"""system_prompt 指令回归测试：故障口径 + 长回复排版规范。
+"""system_prompt 指令回归测试：故障口径 + 回复排版规范。
 
 故障口径（2026-08-31 事故）：
 对方报「VDI 更新后黑屏」，AI 回「收到，问题已解决就好。」
 根因在数据层（历史消息重放，已在 poller/message_loop 修复）；
 本条测试确保行为层兜底指令确实进了 prompt。
 
-长回复排版规范：
+回复排版规范：
 钉钉/企微等 IM 平台 Markdown 渲染能力有限，模型输出若不约束格式，
-会出现编号挤同行、加粗随意、无段落间距、代码块缺标注等问题。
+会出现重点不突出、编号挤同行、无段落间距、代码块缺标注等问题。
+按内容分档：结论+路径/要点也要加粗和编号列表，仅寒暄确认免格式；
 本条测试确保排版指令在 core 末尾和完整 prompt 末尾均正确注入。
 """
 from __future__ import annotations
@@ -77,7 +78,7 @@ class TestFaultHandlingDirective:
 
 
 class TestReplyFormatDirective:
-    """长回复排版规范指令回归测试。"""
+    """回复排版规范指令回归测试。"""
 
     def test_format_directive_in_core(self):
         prompt = build_system_prompt_core(_Agent(), "张三")
@@ -102,5 +103,13 @@ class TestReplyFormatDirective:
         assert "不支持表格" in _REPLY_FORMAT_DIRECTIVE or "勿用表格" in _REPLY_FORMAT_DIRECTIVE
 
     def test_short_reply_exempted(self):
-        """短回复不受此约束，保持自然口语。"""
+        """一两句寒暄确认等短回复保持自然口语，不硬套格式。"""
         assert "短回复" in _REPLY_FORMAT_REMINDER or "短回复" in _REPLY_FORMAT_DIRECTIVE
+        assert "不按字数硬切" in _REPLY_FORMAT_DIRECTIVE
+
+    def test_key_conclusion_and_list_labels_bolded(self):
+        """结论先行加粗 + 列表项「**标签**：说明」，贴合 IM 富文本扫读习惯。"""
+        d = _REPLY_FORMAT_DIRECTIVE
+        assert "结论先行" in d and "**加粗**" in d
+        assert "**标签**：说明" in d
+        assert "**" in _REPLY_FORMAT_REMINDER

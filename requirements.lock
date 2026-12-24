@@ -334,7 +334,7 @@ tqdm==4.70.1
     #   rapidocr-onnxruntime
     #   sentence-transformers
     #   transformers
-transformers==5.24.1
+transformers==5.25.0
     # via sentence-transformers
 triton==3.9.0 ; python_full_version < '3.16' and sys_platform == 'linux'
     # via torch

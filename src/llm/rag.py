@@ -383,8 +383,9 @@ def retrieve_relevant_knowledge(
             source = r.get("source", "未知文档")
             score = r.get("score", 0)
 
-            # 跳过低相关度（低于展示阈值）
-            if score < _RAG_DISPLAY_SIMILARITY:
+            # 跳过低相关度（强全文精确命中豁免：问答原句在长 query 下 2-gram
+            # 归一化分会被分母稀释到 0.33，低于展示阈值却是最精确的答案）
+            if score < _RAG_DISPLAY_SIMILARITY and not r.get("_strong_fulltext"):
                 continue
             # 同源去重
             if source in seen_sources:
@@ -400,8 +401,11 @@ def retrieve_relevant_knowledge(
             #   从 782 字完整文档只提取 28 字（3.6%），导致模型说「只有标题没有步骤」。
             # 向量检索已确认 best_score >= 接地阈值时，整块 chunk 都是相关的，
             # 无需再做关键词过滤（那是给低置信召回用的降噪手段）。
-            _use_raw = (best_score is not None
-                        and float(best_score) >= float(_RAG_GROUND_SIMILARITY))
+            _use_raw = (
+                (best_score is not None
+                 and float(best_score) >= float(_RAG_GROUND_SIMILARITY))
+                or bool(r.get("_strong_fulltext"))
+            )
             if _use_raw:
                 _max_c = agent._rag_max_content_chars or 800
                 # 按换行边界截断，绝不把半截步骤/半句话喂给模型（2026-10-19 周哲事故）

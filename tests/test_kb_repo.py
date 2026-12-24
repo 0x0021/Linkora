@@ -410,6 +410,20 @@ class TestKeywordSearch:
         assert len(results) == 3
         assert results == sorted(results, key=lambda r: r["score"], reverse=True)
 
+    def test_high_score_chunk_not_cut_by_sql_limit(self, repo):
+        """评分前 SQL LIMIT 按物理行序截断，会漏掉后排入库的精确问答块（U9 漏召回根因）。"""
+        for i in range(12):
+            doc_id = _add_doc(repo, title=f"噪声{i}")
+            repo.add_kb_chunks(doc_id, ["登录界面说明"])
+        exact = "Q: U9登录界面在哪里?\nA: U9 内网 地址：http://10.2.80.113/U9C/"
+        doc_id = _add_doc(repo, title="内部系统导航手册")
+        repo.add_kb_chunks(doc_id, [exact])
+
+        results = repo.search_kb_by_keyword("U9登录界面在哪里", top_k=2)
+        assert len(results) == 2
+        assert results[0]["content"] == exact
+        assert results[0]["score"] > results[1]["score"]
+
     def test_swallows_db_error(self, repo, store):
         store.conn.close()
         assert repo.search_kb_by_keyword("钉钉") == []

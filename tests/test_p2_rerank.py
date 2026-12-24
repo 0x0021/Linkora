@@ -259,3 +259,21 @@ def test_search_top_k_decoupled_from_display_limit():
     agent._rerank_top_k = 20
     style.retrieve_relevant_knowledge(agent, "VPN 配置")
     assert seen["top_k"] == 20
+
+
+def test_strong_fulltext_low_score_displayed_raw():
+    """强全文命中的精确问答块即使归一化分低于展示阈值 0.35 也应整块注入。"""
+    exact = "Q: U9登录界面在哪里?\nA: U9 内网 地址：http://10.2.80.113/U9C/"
+    results = [
+        {
+            "content": exact, "source": "内部系统导航手册",
+            "score": 0.3333, "_strong_fulltext": True,
+        },
+        {"content": "泛泛审批内容", "source": "审批指南", "score": 0.62},
+    ]
+    agent = _FakeAgent(results, rerank_enabled=False)
+    agent._rag_max_results = 1
+    text, best = style.retrieve_relevant_knowledge(agent, "U9登录界面在哪里")
+    assert "http://10.2.80.113/U9C/" in text
+    assert "内部系统导航手册（33%）" in text
+    assert best == 0.62

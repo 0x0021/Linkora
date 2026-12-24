@@ -19,6 +19,15 @@ if TYPE_CHECKING:  # 仅用于签名注解名解析（ruff），运行期仍走�
 
 logger = logging.getLogger(__name__)
 
+# 全文检索强命中阈值：query 拆成 2-gram 后，普通噪声文档得分一般 ≤0.19，
+# 精确命中问答原句（如「Q: U9登录界面在哪里?」）可达 0.33+。
+# 双路融合时，强全文命中可豁免向量 min_similarity 的硬截断（见 search()）。
+_STRONG_FULLTEXT_SCORE = 0.3
+
+# RRF（Reciprocal Rank Fusion）常数：向量余弦与全文归一化分不同域，
+# 直接比数值会让 0.6+ 的泛泛向量结果永久压过 0.3 的精确全文命中。
+_RRF_K = 60
+
 # 停用词：中文常用虚词、标点，提取关键词时过滤掉
 _STOP_WORDS: set[str] = {
     "的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "一个",
@@ -230,17 +239,32 @@ class KBSearchTool(BaseTool):
                         logger.warning("[RAG] 查询向量化失败")
                         query_embedding = None
                 if query_embedding is not None:
+                    # 先用较宽的候选阈值召回，再在融合层按双路交叉验证决定是否放行
+                    # 低于 min_similarity 的结果（精确问答原句向量分常略低于阈值，
+                    # 但全文强命中，不应被硬截断丢弃）。
+                    loose_min = min(min_similarity, 0.45)
                     embedding_results = self._search_kb_embedding(
-                        query_embedding, top_k, min_similarity, query)
+                        query_embedding, top_k, loose_min, query)
                     logger.info(
-                        "[RAG] 向量检索返回 %d 条结果（min_similarity=%s）",
-                        len(embedding_results), min_similarity,
+                        "[RAG] 向量候选召回 %d 条（candidate_min_similarity=%s）",
+                        len(embedding_results), loose_min,
                     )
 
             # 方法 2：全文检索（兜底 + 与向量结果融合）
             # 融合语义与关键词，解决「向量召回泛泛步骤、丢失含具体楼层/IP 的表格 chunk」问题
             fulltext_results = self._search_by_fulltext(query, top_k)
             logger.info("[RAG] 全文检索返回 %d 条结果", len(fulltext_results))
+
+            strong_ids = {
+                str(r.get("chunk_id", ""))
+                for r in fulltext_results
+                if r.get("score", 0) >= _STRONG_FULLTEXT_SCORE
+            }
+            embedding_results = [
+                r for r in embedding_results
+                if r.get("score", 0) >= min_similarity
+                or str(r.get("chunk_id", "")) in strong_ids
+            ]
 
             results = self._merge_search_results(embedding_results, fulltext_results, top_k)
             if results:
@@ -283,26 +307,48 @@ class KBSearchTool(BaseTool):
     def _merge_search_results(embedding_results: list[dict],
                               fulltext_results: list[dict],
                               top_k: int) -> list[dict]:
-        """融合向量与全文检索结果，按 chunk_id 去重并取最高得分，按得分降序返回 top_k。
+        """用 RRF 融合向量与全文检索的**排名**，按 chunk_id 去重返回 top_k。
 
-        融合策略：
-        - 同一 chunk 在两条链路都命中时，取两者最高分为最终 score（关键词命中的
-          具体楼层/IP 表格 chunk 因此能被提升排序）。
-        - 保留全部来源标记，便于上层区分。
+        向量余弦（0.5~0.7）与全文归一化分（0.1~0.3）不同域，直接比数值会让
+        泛泛的向量结果永久压过精确命中的全文问答。RRF 按两路名次累加
+        ``1/(K+rank)``：双路都靠前的候选自然胜出；同一 chunk 保留最高原始
+        score 供下游置信阈值/引文展示使用（语义不变）。
         """
         merged: dict[str, dict] = {}
-        for r in embedding_results + fulltext_results:
-            cid = str(r.get("chunk_id", ""))
-            if not cid:
-                continue
-            if cid in merged:
-                # 保留更高分，score 同域可比（均已归一化到 [0,1]）
-                if r.get("score", 0) > merged[cid].get("score", 0):
-                    merged[cid]["score"] = r["score"]
-            else:
-                merged[cid] = dict(r)
-        results = sorted(merged.values(), key=lambda x: x.get("score", 0), reverse=True)
-        return results[:top_k]
+        rrf: dict[str, float] = {}
+        strong_ids = {
+            str(r.get("chunk_id", ""))
+            for r in fulltext_results
+            if r.get("score", 0) >= _STRONG_FULLTEXT_SCORE
+        }
+        for is_fulltext, results in ((False, embedding_results), (True, fulltext_results)):
+            for rank, r in enumerate(
+                sorted(results, key=lambda x: x.get("score", 0), reverse=True),
+                start=1,
+            ):
+                cid = str(r.get("chunk_id", ""))
+                if not cid:
+                    continue
+                vote = 1.0 / (_RRF_K + rank)
+                rrf[cid] = rrf.get(cid, 0.0) + vote
+                # 强全文命中等价于一条「精确匹配」独立投票，使问答原句
+                # 不被泛泛的高余弦噪声（0.6+）压过。
+                if is_fulltext and cid in strong_ids:
+                    rrf[cid] += vote
+                if cid not in merged or r.get("score", 0) > merged[cid].get("score", 0):
+                    merged[cid] = dict(r)
+        results = sorted(
+            merged.values(),
+            key=lambda x: (rrf.get(str(x.get("chunk_id", "")), 0.0), x.get("score", 0)),
+            reverse=True,
+        )[:top_k]
+        # 侧信道标记：强全文命中块的归一化分受 query 2-gram 分母稀释（如 0.333），
+        # 可能低于下游展示阈值 0.35；标记后由 rag.py 豁免并整块注入，避免精确
+        # 问答原句被阈值拦掉。不改写 score，引文置信度语义保持不变。
+        for r in results:
+            if str(r.get("chunk_id", "")) in strong_ids:
+                r["_strong_fulltext"] = True
+        return results
 
     def _search_kb_embedding(self, query_embedding: list[float], top_k: int,
                              min_similarity: float, query_text: str = "") -> list[dict]:

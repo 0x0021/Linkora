@@ -394,3 +394,25 @@ class TestSearchKbEmbedding:
         assert r["results"][0]["content"] == "命中"
         # 复用了传入向量，不应再调用 embed
         tool.embedding_client.embed.assert_not_called()
+
+
+class TestRrfFusion:
+    """向量余弦与全文归一化分不同域，用 RRF 排名融合避免泛泛高分压过精确命中。"""
+
+    def test_strong_fulltext_beats_high_cosine_generic(self):
+        qa = {
+            "chunk_id": "qa", "score": 0.3333,
+            "content": "Q: U9登录界面在哪里?\nA: http://10.2.80.113/U9C/",
+            "source": "内部系统导航手册",
+        }
+        generic = {
+            "chunk_id": "generic", "score": 0.68,
+            "content": "系统变更审批指南", "source": "审批指南",
+        }
+        qa_emb = dict(qa, score=0.45)
+        out = KBSearchTool._merge_search_results([generic, qa_emb], [qa], 3)
+        assert out[0]["chunk_id"] == "qa"
+        assert out[0]["_strong_fulltext"] is True
+        assert "_strong_fulltext" not in out[1]
+        # 同一 chunk 保留两路最高原始 score，不改写分值
+        assert out[0]["score"] == 0.45

@@ -740,24 +740,23 @@ class KbRepo:
         # 参数：content 关键词一套 + title 关键词一套
         params = [f"%{kw}%" for kw in keywords] * 2
 
-        # 【H6修复】SQL LIMIT 在 Python 评分之前截断，导致高分结果可能被丢弃。
-        # 改为 LIMIT top_k * 5 扩大候选集，评分后取 top_k。
-        sql_limit = top_k * 5
-
+        # 【H6修复升级】SQL LIMIT 在 Python 评分之前按物理行序截断，仍会丢高分结果：
+        # 实测 top_k=10 时 LIMIT 50 把 id 靠后的精确问答块（如「Q: U9登录界面在哪里?」）
+        # 整块截在门外，导致知识库有答案却答「没查到」。知识库仅数百条 chunk，
+        # 全量评分耗时毫秒级，改为不限 SQL 行数、评分排序后再取 top_k。
         query_sql = f"""
             SELECT c.id, c.doc_id, c.chunk_index, c.content, c.created_at,
                    d.title, d.doc_type, d.source, d.url
             FROM kb_chunks c
             JOIN kb_documents d ON c.doc_id = d.id
             WHERE ({where_clause}) AND (c.status = 'active' OR c.status IS NULL)
-            LIMIT ?
         """
 
         try:
             # 游标获取也必须在 try 内：连接已关闭/失效时 conn.cursor() 本身就会抛
             # ProgrammingError，放在 try 外会让本该「兜底返回空」的检索直接炸穿调用方。
             cur = self.store.conn.cursor()
-            cur.execute(query_sql, params + [sql_limit])
+            cur.execute(query_sql, params)
             rows = cur.fetchall()
 
             # 归一化分母：每个关键词最多贡献 content(2) + title(1) = 3 分。

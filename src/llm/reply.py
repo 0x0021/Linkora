@@ -590,12 +590,27 @@ def _is_reply_incomplete(text: str) -> bool:
     return False
 
 
+def _strip_leading_sender_name(reply: str, sender_name: str) -> str:
+    """剥掉回复开头复述当前对话者姓名的称呼（「某某，收到」→「收到」）。
+
+    只精确匹配本轮 ``sender_name`` 加标点分隔符，不猜昵称或称谓，
+    避免误伤正常提到第三方姓名的正文；剥完为空则保留原文交由上游判空回复。
+    """
+    name = (sender_name or "").strip()
+    if not name or not reply:
+        return reply
+    pattern = _re.compile(r'^\s*' + _re.escape(name) + r'[，,：:]\s*')
+    cleaned = pattern.sub('', reply, count=1)
+    return cleaned if cleaned.strip() else reply
+
+
 def sanitize_reply(
     reply: str,
     kb_context: str = "",
     rag_empty: bool = False,
     hide_citation: bool = False,
     incoming_text: str = "",
+    sender_name: str = "",
 ) -> str:
     """清除 LLM 回复中的推理痕迹与系统提示词泄漏。
 
@@ -652,7 +667,10 @@ def sanitize_reply(
         reply = cleaned
 
     original = reply
-    cleaned = reply
+    cleaned = _strip_leading_sender_name(reply, sender_name)
+    if cleaned != original:
+        logger.warning("[sanitize] 已剥离开头复述的对话者称呼: %d -> %d 字符",
+                       len(original), len(cleaned))
 
     # 0.0) ★ 历史消息「[今天 HH:MM] 姓名：原话」整段回声（2026-12-04 截图）
     #      必须在推理/复述类清洗之前：回声里常含「用户…」「我需要…」等词，
@@ -953,6 +971,7 @@ def enforce_brevity(agent: Any, reply: str) -> str:
     reply = sanitize_reply(
         reply, kb_context=kb_context, rag_empty=rag_empty, hide_citation=hide_citation,
         incoming_text=incoming_text,
+        sender_name=getattr(agent, "_last_sender_name", "") if agent is not None else "",
     )
     # 精确事实接地校验：回复里的电话/邮箱/审批名/URL/IP/文档引用必须能在本轮
     # 可信来源（知识库原文 + 对方档案 + 用户本轮消息）里逐字找到，否则剥离。

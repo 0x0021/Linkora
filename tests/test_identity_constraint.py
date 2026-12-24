@@ -263,3 +263,47 @@ class TestSelfReferencePronoun:
         assert "【自称提醒】" in prompt
         # 与排版/承诺/故障提醒同处末尾提醒区
         assert prompt.rindex("【自称提醒】") > prompt.rindex("【排版提醒】")
+
+
+class TestNoSalutationEcho:
+    """回复开头不复述对方名字，也不拿对方对自己的称呼当自称/开场。"""
+
+    def test_directive_forbids_sender_name_and_owner_nickname(self):
+        """有/无主人姓名两版人称指令都要覆盖两种复述。"""
+        for user_name in ("甲某", ""):
+            prompt = build_system_prompt_core(
+                _fake_agent(user_title="IT运维", user_name=user_name),
+                sender_name="乙某",
+            )
+            assert "回复开头不要出现对方的姓名或称谓" in prompt
+            assert "不是你的自称" in prompt
+            assert "某某哥收到" in prompt
+            assert "称呼对方一律用「你」" in prompt
+
+    def test_speaker_anchor_does_not_invite_name_in_opening(self):
+        """锚定仍指明「对面是谁」，但不再用「回复{名字}」把名字诱进开头。"""
+        from src.llm.system_prompt import build_speaker_anchor
+
+        anchor = build_speaker_anchor("乙某", "甲某")
+        assert "乙某" in anchor
+        assert "回复开头不要出现对方姓名或称谓" in anchor
+        assert "不要拿对方对你的称呼开场" in anchor
+        assert "你正在以主人身份回复" not in anchor
+        prompt = build_system_prompt(_fake_full_agent(), sender_name="乙某")
+        tail = prompt[prompt.rfind("【当前对话者】"):]
+        assert len(tail) < 400
+
+    def test_reminder_covers_nickname_at_tail(self):
+        prompt = build_system_prompt(_fake_full_agent(), sender_name="乙某")
+        assert "别写「某某收到」" in prompt
+        assert "不要用名字开头" in prompt
+
+    def test_sanitize_strips_leading_sender_name_only(self):
+        """代码层只精确剥当前对话者姓名+分隔符，不猜称谓、不误伤第三方。"""
+        from src.llm.reply import sanitize_reply
+
+        assert sanitize_reply("乙某，收到，我看一下", sender_name="乙某") == "收到，我看一下"
+        assert sanitize_reply("乙某：这个目录归属需要确认", sender_name="乙某") == "这个目录归属需要确认"
+        assert sanitize_reply("乙某，", sender_name="乙某") == "乙某，"
+        assert sanitize_reply("丙某，帮忙看下", sender_name="乙某") == "丙某，帮忙看下"
+        assert sanitize_reply("乙某，收到") == "乙某，收到"

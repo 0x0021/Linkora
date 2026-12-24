@@ -217,6 +217,7 @@ def process_message(
     # 本轮原文透传给清洗层：逐字识别「模型把历史消息头部+原话复述进回复」
     # （2026-12-04 群聊截图事故），不靠启发式猜引文在哪里结束。
     agent._last_incoming_text = message.content if isinstance(message.content, str) else ""
+    agent._last_sender_name = getattr(message, "sender_name", "") or ""
 
     stream_supported = detect_stream_support(agent, enable_stream)
 

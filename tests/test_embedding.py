@@ -41,6 +41,33 @@ def _mock_torch(monkeypatch):
     yield
 
 
+def _expected_device() -> str:
+    """本机真实可选设备。
+
+    fixture 只在 torch 尚未加载时注入 mock；一旦前面的测试已 import 真实
+    torch（如 test_p2_rerank 加载 sentence_transformers），设备选择会落到
+    真实后端（macOS→mps / CUDA→cuda / 否则 cpu）。断言必须跟着真实选择走，
+    不能写死 "cpu" —— 否则测试结果取决于**同进程内的文件执行顺序**，
+    单跑绿、一起跑红（2026-12-25 实测）。
+    """
+    from src.memory.embedding import EmbeddingClient
+
+    return EmbeddingClient._get_optimal_device()
+
+
+def _expected_kwargs(device: str) -> dict:
+    """加载 SentenceTransformer 时应传的 kwargs。
+
+    生产代码（src/memory/embedding.py::_init_local）在 device 为 mps/cuda 时
+    额外带 ``torch_dtype=torch.float16``（省显存），cpu 设备不带。
+    """
+    if device in ("mps", "cuda"):
+        import torch
+
+        return {"torch_dtype": torch.float16}
+    return {}
+
+
 def _cfg(**kw):
     """构造 EmbeddingConfig，默认 disabled。"""
     defaults = {"enabled": False, "provider": "local", "model": "test-model"}
@@ -67,9 +94,11 @@ class TestInit:
             assert c.enabled is True
             assert c._load_status["state"] == "ready"
             # 默认 offline=False -> 允许按需下载（本地已缓存则直接加载）；
-            # device 由 _get_optimal_device 决定（mock torch 下为 cpu）
+            # device 由 _get_optimal_device 决定（跟随本机真实后端），
+            # mps/cuda 设备额外带 torch_dtype=float16（生产代码 _init_local 的行为）
+            _dev = _expected_device()
             mock_st.SentenceTransformer.assert_called_once_with(
-                "m", local_files_only=False, device="cpu"
+                "m", local_files_only=False, device=_dev, **_expected_kwargs(_dev)
             )
 
     def test_local_init_offline_uses_local_files_only(self):
@@ -79,8 +108,9 @@ class TestInit:
         with patch.dict(sys.modules, {"sentence_transformers": mock_st}):
             c = EmbeddingClient(_cfg(enabled=True, provider="local", model="m", offline=True))
             assert c.enabled is True
+            _dev = _expected_device()
             mock_st.SentenceTransformer.assert_called_once_with(
-                "m", local_files_only=True, device="cpu"
+                "m", local_files_only=True, device=_dev, **_expected_kwargs(_dev)
             )
 
     def test_local_init_import_error(self):

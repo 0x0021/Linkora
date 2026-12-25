@@ -54,7 +54,7 @@ cryptography==51.0.1
     # via pdfminer-six
 cuda-bindings==13.5.1 ; python_full_version < '3.15' and sys_platform == 'linux'
     # via torch
-cuda-pathfinder==1.10.1 ; python_full_version < '3.15' and sys_platform == 'linux'
+cuda-pathfinder==1.10.2 ; python_full_version < '3.15' and sys_platform == 'linux'
     # via cuda-bindings
 cuda-toolkit==13.2.2 ; sys_platform == 'linux'
     # via torch
@@ -151,19 +151,19 @@ nvidia-cublas==13.4.3.11 ; sys_platform == 'linux'
     #   torch
 nvidia-cuda-cccl==13.3.5.0.6 ; sys_platform == 'linux'
     # via nvidia-nvshmem-cu13
-nvidia-cuda-cupti==13.2.86 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+nvidia-cuda-cupti==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
     # via cuda-toolkit
 nvidia-cuda-nvrtc==13.2.86 ; sys_platform == 'linux'
     # via
     #   cuda-toolkit
     #   nvidia-cublas
-nvidia-cuda-runtime==13.2.86 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+nvidia-cuda-runtime==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
     # via cuda-toolkit
 nvidia-cudnn-cu13==9.28.1.4 ; sys_platform == 'linux'
     # via torch
-nvidia-cufft==12.2.0.57 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+nvidia-cufft==12.2.0.57 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
     # via cuda-toolkit
-nvidia-cufile==1.17.1.22 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+nvidia-cufile==1.17.1.22 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
     # via cuda-toolkit
 nvidia-cusolver==12.2.0.11 ; sys_platform == 'linux'
     # via torch
@@ -183,7 +183,7 @@ nvidia-nvjitlink==13.5.79 ; sys_platform == 'linux'
     #   nvidia-cusparse
 nvidia-nvshmem-cu13==3.8.0 ; sys_platform == 'linux'
     # via torch
-nvidia-nvtx==13.2.86 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+nvidia-nvtx==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
     # via cuda-toolkit
 onnxruntime==1.32.0
     # via
@@ -242,7 +242,7 @@ pydantic==2.14.4
     #   typer
 pydantic-core==2.50.5
     # via pydantic
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   pytest
     #   rich

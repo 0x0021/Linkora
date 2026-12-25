@@ -57,7 +57,14 @@ HEADER
 rm -f /tmp/linkora-req.lock
 
 echo "==> 生成 uv.lock（基于 pyproject.toml）"
-uv lock
+# ★ 必须带 --upgrade：uv lock 默认**保留**既有锁定版本，只在直接依赖变化时
+# 才重新解析。传递依赖（transformers / torch / tokenizers…）因此永远停在
+# 旧版本，与上面按 requirements.txt 重新解析出的 requirements.lock 分叉——
+# 2026-12-25 事故：一次 revert 只改 requirements.lock 忘了同步 uv.lock，
+# CI 装的是 uv.lock 的旧 transformers 5.23.0 / torch 2.13.0，本地与 Docker
+# 装 5.24.1 / 2.16.0，于是「本地能过、CI 炸」。--upgrade 让两把解析器
+# 从同一份 requirements.txt 出发，得到同一份传递闭包。
+uv lock --upgrade
 
 echo "==> 校验四处依赖声明一致性"
 # 用 uv run 而非系统 python3：保证与 CI 同为满足 requires-python 的解释器

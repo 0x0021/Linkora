@@ -266,6 +266,7 @@ def main() -> int:
     # ---- 4. uv.lock ----
     print("\n[4] uv.lock")
     uv_requires = None
+    uv_pins: dict[str, str] = {}
     if uv_lock.exists():
         uv_pins, uv_requires = parse_uv_lock(uv_lock)
         if not uv_pins:
@@ -274,6 +275,47 @@ def main() -> int:
             compare(rep, "uv.lock", direct, uv_pins)
     else:
         rep.ok("uv.lock 不存在，跳过（项目未使用 uv 工作流）")
+
+    # ---- 4.5 传递依赖交叉一致性 ----
+    # 事故（2026-12-25）：一次 revert 只改了 requirements.lock 的 transformers
+    # 版本，没同步 uv.lock —— 两者自此分叉。CI 用 uv.lock 安装（transformers
+    # 5.23.0 / torch 2.13.0），本地与 Docker 用 requirements.lock（5.24.1 /
+    # 2.16.0），于是「本地能过、CI 炸」，且 check_deps 只校验**直接依赖**
+    # （transformers / torch 是传递依赖，不在 requirements.txt 钉版里），
+    # 门禁完全看不见这个分叉 —— 直到 CI 因 torch 导入期缺陷挂掉才暴露。
+    #
+    # 修法：两锁**共有包**的版本必须逐条一致。
+    # 注意：两锁的**集合**本就不同 —— uv.lock 基于 pyproject.toml（含 dev 依赖
+    # 组：ruff/pyright/pip-audit…），requirements.lock 只含运行时闭包，
+    # 故只比对交集，集合差异不算错误。
+    print("\n[4.5] 传递依赖交叉一致性（requirements.lock ↔ uv.lock）")
+    req_lock_pins = parse_requirements(req_lock)
+    if not uv_pins:
+        rep.ok("uv.lock 缺失，跳过交叉校验")
+    else:
+        # 两把解析器的规范名归一化不同（如 sentence-transformers vs
+        # sentence_transformers、huggingface-hub vs huggingface_hub），
+        # norm() 已做下划线/连字符归一，此处再做一次去连字符比较。
+        def _key(n: str) -> str:
+            return n.replace("_", "-").lower()
+
+        req_by_key = {_key(k): v for k, v in req_lock_pins.items()}
+        uv_by_key = {_key(k): v for k, v in uv_pins.items()}
+        common = sorted(set(req_by_key) & set(uv_by_key))
+        drifted = [
+            f"{name}: requirements.lock=={req_by_key[name]} vs uv.lock=={uv_by_key[name]}"
+            for name in common
+            if req_by_key[name] != uv_by_key[name]
+        ]
+        if drifted:
+            for d in drifted:
+                rep.fail(f"传递依赖版本漂移 —— {d}")
+        else:
+            rep.ok(
+                f"两锁共有的 {len(common)} 个传递依赖版本完全一致"
+                f"（uv.lock 另有 {len(set(uv_by_key) - set(req_by_key))} 个 dev 工具包，"
+                f"requirements.lock 另有 {len(set(req_by_key) - set(uv_by_key))} 个运行时包）"
+            )
 
     # ---- 5. requires-python 一致性 ----
     print("\n[5] requires-python 一致性")

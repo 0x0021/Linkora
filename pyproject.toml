@@ -1,6 +1,6 @@
 [project]
 name = "linkora"
-version = "1.0.1"
+version = "1.0.2"
 description = "灵桥 (Linkora) — 多平台 AI 自动回复助手（钉钉/飞书/企业微信 + RAG + 规则引擎 + Web 管理台）"
 readme = "README.md"
 # requires-python = ">=3.14"：项目仅支持 Python 3.14 系列（CI / 工作流 / Docker 统一切到 3.14.6），
@@ -26,13 +26,14 @@ dependencies = [
     "python-dotenv==1.2.4",
     "platformdirs==4.16.0",
     # ---- LLM / 嵌入模型 ----
-    # openai/ST/hf-hub 维持 2.x/5.x/1.x：3.x/6.x/2.x 是破坏性大版本
+    # openai/ST 维持 2.x/5.x：3.x/6.x 是破坏性大版本
     # （openai 3.x 私有 httpx2.Client、ST 6.x encode 返回联合类型），详见
     # requirements.txt 同段注释 / 2026-11-19 工作日志。
+    # hf-hub 升 2.x 是 transformers 5.25.0 安全修复的前置要求。
     "openai==2.54.0",
     "numpy==2.5.5",
     "sentence-transformers==5.7.0",
-    "huggingface_hub==1.33.0",
+    "huggingface_hub==2.8.0",
     "tokenizers==0.23.3",
     # ---- Web 服务 ----
     "fastapi==0.168.3",

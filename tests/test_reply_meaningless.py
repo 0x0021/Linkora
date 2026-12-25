@@ -31,6 +31,22 @@ def test_meaningless_media_placeholder_blocked():
     assert _is_meaningless_reply("[图片消息](mediaId=@lQL...)") is True
 
 
+def test_ui_placeholder_and_history_echo_blocked():
+    """2026-12-25 事故：模型回声内部历史行「[今天 09:32] 某人：[卡片]」，
+    清洗只剥头部把 [卡片] 当回复发出。纯 UI 占位符与带历史头的回声一律拦下。
+    """
+    from src.llm.agent_steps.reply import _is_verbatim_user_echo
+    from src.llm.reply import sanitize_reply
+
+    for t in ["[卡片]", "[图片]", "[文件]", "[今天 09:32] 某人：[卡片]"]:
+        assert _is_meaningless_reply(t) is True, repr(t)
+        assert _is_verbatim_user_echo(t, "", []) is True, repr(t)
+    # 清洗层最后一道防线：即使绕过防呆，也不能把 [卡片] 留作正文
+    assert sanitize_reply("[今天 09:32] 某人：[卡片]") == ""
+    # 正常带实质内容的回复不误伤
+    assert _is_meaningless_reply("[今天 09:32] 某人：好的，我来处理") is False
+
+
 def test_valid_replies_not_blocked():
     """emoji / 货币 / 数字 / 汉字均含语义，不误伤。"""
     for t in ["收到", "👍", "❤️", "¥100", "3楼", "好的，已转给冯云飞"]:
@@ -126,6 +142,30 @@ def test_persistent_dot_reply_suppressed():
     assert agent.client.calls == 2
     assert reply.text == "", "纠正后仍无实质内容，应整条抑制"
     assert reply.already_sent is False
+
+
+def test_history_echo_placeholder_retried_then_normal_reply_sent():
+    """第一轮回声「[今天 09:32] 某人：[卡片]」→ 拦截纠正重试 → 第二轮正常回复。"""
+    agent = _make_agent()
+    agent.client = _FakeClient([
+        _resp(content="[今天 09:32] 某人：[卡片]"),
+        _resp(content="收到，我帮你处理一下。"),
+    ])
+    reply = agent.process_message(_msg(), history=[])
+    assert agent.client.calls == 2
+    assert reply.text == "收到，我帮你处理一下。"
+
+
+def test_history_echo_placeholder_persistent_suppressed():
+    """纠正后仍回声占位符 → 整条抑制，绝不把 [卡片] 发给对方。"""
+    agent = _make_agent()
+    agent.client = _FakeClient([
+        _resp(content="[今天 09:32] 某人：[卡片]"),
+        _resp(content="[卡片]"),
+    ])
+    reply = agent.process_message(_msg(), history=[])
+    assert agent.client.calls == 2
+    assert reply.text == ""
 
 
 def test_emoji_reply_not_intercepted():

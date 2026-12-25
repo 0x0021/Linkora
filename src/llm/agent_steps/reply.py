@@ -14,7 +14,13 @@ from src.llm.client import LLMResponse
 from src.llm.exceptions import LLMProcessingError, LLMRateLimitExhaustedError
 from src.llm.usage_ledger import purpose_scope
 from src.llm.rag_strict import resolve_strict_mode
-from src.llm.reply import enforce_brevity, gate_reply, strip_internal_artifacts
+from src.llm.reply import (
+    _RE_HISTORY_ECHO_HEADER,
+    enforce_brevity,
+    gate_reply,
+    is_ui_placeholder_only,
+    strip_internal_artifacts,
+)
 from src.llm.reply_helper import ensure_complete_reply
 from src.llm.reaction_resolution import (
     build_resolution_note,
@@ -44,9 +50,10 @@ _ECHO_CORRECTION_NOTE = (
 #: 被原样发给对方——既没办事，还把消息标记成已处理，随后的图片消息只能
 #: 基于图片内容反问「转给谁」。纯标点/符号回复不可能是有效回复。
 _EMPTY_CORRECTION_NOTE = (
-    "【纠正】你上一条回复没有任何实质内容（只是一个标点）。"
+    "【纠正】你上一条回复没有任何实质内容（只剩标点或 [卡片] 这类占位符）。"
     "请重新判断对方要你做什么：需要工具就调用工具；能办就直接给出结果；"
-    "信息不足就说明卡在哪、需要什么确认。禁止只回复标点符号。"
+    "信息不足就说明卡在哪、需要什么确认。禁止只回复标点或占位符，"
+    "也禁止照抄内部历史消息格式行。"
 )
 
 
@@ -66,6 +73,12 @@ def _is_verbatim_user_echo(reply: str, incoming_text: str, history) -> bool:
     # 正常人话即使很短（你好/收到/这个标记叫什么）剥完仍非空，不会被误伤。
     from src.utils.media_text import strip_media_refs
     if not strip_media_refs(text, placeholder="").strip():
+        return True
+    # 纯 UI 占位符，或「[今天 HH:MM] 姓名：[卡片]」这类历史格式行回声
+    if is_ui_placeholder_only(text):
+        return True
+    m = _RE_HISTORY_ECHO_HEADER.match(text)
+    if m and is_ui_placeholder_only(text[m.end():]):
         return True
     if len(text) < 8:
         return False
@@ -91,6 +104,12 @@ def _is_meaningless_reply(reply: str) -> bool:
     text = (reply or "").strip()
     if not text:
         return False  # 空回复由调用方按原有逻辑处理，不在此判
+    # 先剥内部历史消息格式头，否则头部的时间/姓名会遮盖「只剩 [卡片]」的退化回复
+    m = _RE_HISTORY_ECHO_HEADER.match(text)
+    if m:
+        text = text[m.end():].strip()
+    if is_ui_placeholder_only(text):
+        return True  # 纯 UI 占位符无语义，不可能是有效回复
     if not strip_media_refs(text, placeholder="").strip():
         return True  # 纯媒体占位符与防复述判定口径一致
     # 剥掉后是否还有实质字符：标点/分隔符/控制格式(P/Z/C)与数学修饰符号(Sm/Sk)

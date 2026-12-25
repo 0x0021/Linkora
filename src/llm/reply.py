@@ -431,6 +431,21 @@ _RE_HISTORY_ECHO_HEADER = _re.compile(
     r'^\[(?:今天|昨天|前天|\d{1,2}-\d{1,2})\s+\d{1,2}:\d{2}\]\s*[^：:\n]{1,40}[：:]\s*'
 )
 
+#: 纯 UI 占位符：不是人话，绝不能作为对外回复发出。
+#: 2026-12-25 事故：模型把内部历史格式行「[今天 09:32] 某人：[卡片]」
+#: 当回复吐回，清洗只剥掉头部却把 [卡片] 留给对方（与 Web 端
+#: ``core/util.js::_EMPTY_FALLBACK`` 的占位符口径一致）。
+_UI_PLACEHOLDERS = frozenset({
+    "[卡片]", "[图片]", "[图片消息]", "[视频]", "[视频消息]", "[语音]",
+    "[语音消息]", "[文件]", "[应用]", "[应用消息]", "[链接]", "[通话]",
+    "[动态]", "[位置]", "[系统]", "[媒体]", "[消息]", "[草稿]",
+})
+
+
+def is_ui_placeholder_only(text: str) -> bool:
+    """整条回复是否只剩一个 UI 占位符（如 ``[卡片]`` / ``[图片]``）。"""
+    return (text or "").strip() in _UI_PLACEHOLDERS
+
 #: 无 incoming_text 时用的兜底答案起点：只在回声头部之后找这些高置信开场白，
 #: 且要求前面至少 12 字符（避免把正常短句里的「可以」之类误当边界）。
 _RE_ECHO_ANSWER_START = _re.compile(
@@ -471,8 +486,10 @@ def _strip_echoed_history_line(reply: str, incoming_text: str = "") -> str:
             hit = _RE_ECHO_ANSWER_START.search(body, 12, min(len(body), 400))
             cut = hit.start() if hit else 0
         if not cut:
-            # 只有头部是确定非法的：至少把头部剥掉，不留发言人/时间前缀
-            return body.lstrip()
+            # 只有头部是确定非法的：至少把头部剥掉，不留发言人/时间前缀；
+            # 剥完只剩 [卡片] 这类占位符时整条丢弃，绝不把空壳发给对方。
+            rest = body.lstrip()
+            return "" if is_ui_placeholder_only(rest) else rest
         cleaned = body[cut:].lstrip()
     return cleaned
 

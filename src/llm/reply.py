@@ -11,6 +11,7 @@ from typing import Any
 from src.llm.reply_sanity import (
     HISTORY_ECHO_HEADER as _RE_HISTORY_ECHO_HEADER,
     is_outbound_text,
+    strip_decision_narration,
 )
 
 logger = logging.getLogger(__name__)
@@ -737,6 +738,22 @@ def sanitize_reply(
                 break
         if not _lt_stripped:
             break
+
+    # 0.18) ★ 内部决策自述剥离（2026-12-25 截图事故）
+    #     模型把 system prompt 的判定规则改写成第三人称自述，随回复开头发出：
+    #       "新话题，先按电脑音频设备故障排查。对方要的是可执行办法，直接给步骤，
+    #        不承诺替他操作。"
+    #     后面跟着的正常答案（排查步骤）必须保留，故此处**只剥前缀**。
+    #     判定与剥离逻辑统一收口在 src/llm/reply_sanity.py（输出侧单一事实来源），
+    #     判据为「内部判定/框架信号」与「应答策略信号」在同一段内共现，
+    #     正常回复零误伤（见该模块 docstring）。
+    _before_narration = cleaned
+    cleaned = strip_decision_narration(cleaned)
+    if cleaned != _before_narration:
+        logger.warning(
+            "[sanitize] 已剥离内部决策自述前缀: %d -> %d 字符",
+            len(_before_narration), len(cleaned),
+        )
 
     # 0.2) ★ 第三人称元叙述 / 对话状态总结 外显（2026-07-27 晚截图证实）
     #     「用户已多次表示需要连接7楼打印机，但未说明具体位置。根据之前对话，7楼有…」

@@ -49,6 +49,122 @@ OK = ""
 MEANINGLESS = "meaningless"  # 空壳：纯标点 / 纯占位符 / 纯媒体引用
 ECHO = "echo"                # 回声：逐字复述用户原话，或照抄内部历史格式行
 
+# ---------------------------------------------------------------------------
+# 内部决策自述（2026-12-25 截图事故）
+# ---------------------------------------------------------------------------
+#: 模型把 system prompt 的**判定规则**改写成第三人称自述发出来：
+#:   「新话题，先按电脑音频设备故障排查。对方要的是可执行办法，直接给步骤，不承诺替他操作。」
+#: 「新话题」出自【先判断是不是同一件事】的路由结论、「对方要的是…直接给步骤」
+#: 出自【承诺边界】的「求答案 → 直接答」、「不承诺替他操作」出自同段的
+#: 「严禁替主人接活」——模型把内部规则的**判定结论与应答策略**当成正文写了出去。
+#:
+#: 与既有两类事故的本质区别：
+#:   · 回声（ECHO）     = 照抄输入侧上下文；
+#:   · 空壳（MEANINGLESS）= 没有可读内容；
+#:   · 本类             = 有可读内容，但内容是**内部决策自述**，对用户毫无价值。
+#: 既有 _RE_META_NARRATION 只覆盖「复述对方既往言行」，不覆盖「复述判定规则本身」。
+#:
+#: 判定用**两个正交信号共现**，单信号一律不判（避免误伤正常回复）：
+#:   ① 内部判定/框架信号（frame）：
+#:      - 路由结论标签（新话题/旧话题/同一件事/另一件事…），或
+#:      - 第三人称转述对方诉求（对方要的是…），且出现在首个逗号前；
+#:   ② 内部策略信号（policy）：
+#:      - 路由计划（先按<主题>排查/诊断/定位）；
+#:      - 承诺边界否定式（不承诺替他/不接活…——本产品里分身即主人，
+#:        第三人称提及主人本就违反人称映射，可作强信号）；
+#:      - 【承诺边界】「求答案 → 直接答」分支的改写（直接给步骤，）。
+#: 两个信号必须落在**同一段**内——正常回复绝不会在同一句里既转述对方诉求、
+#: 又自述应答策略。
+#:
+#: 排除项（这些是**合法的对外表达**，不能当泄漏判）：
+#:   · 「这事得主人拍板」「跟本人确认」——【承诺边界】明确要求这样答复对方；
+#:   · 「先看下配置」——正常口语，不含路由结论；
+#:   · 「对方要的是能直接给步骤的说明」——「直接给步骤」后接实词属正常表达，
+#:     故该模式要求其后紧跟标点。
+
+#: ①-1 内部路由结论标签：模型自述「这轮是新话题/同一件事」。
+_ROUTING_VERDICT = re.compile(
+    r'(?:新|旧)话题'
+    r'|(?:明显是|属于)?(?:另一件事|同一件事)'
+)
+#: ①-2 第三人称转述对方诉求（对应 system prompt 里「对方这条消息」的口吻）。
+#:      「用户要的是…」「对方想问的是…」在正常回复里不该出现——回复的对象
+#:      就是眼前这个人，用「你」即可；用第三人称转述说明模型在内部给
+#:      请求归类。
+_THIRD_PERSON_INTENT = re.compile(
+    r'(?:对方|用户|提问者)'
+    r'(?:要的是|想要的是|想问|问的是|需要的是|想了解的是|关心的是)'
+)
+#: ②-1 路由计划：先按<主题>排查/诊断/定位。
+_ROUTING_PLAN = re.compile(
+    r'先(?:按|以)[^，。！？\n]{0,24}(?:排查|诊断|定位)'
+)
+#: ②-2 承诺边界否定式：第三人称提及主人（在本产品里分身即主人）。
+_COMMITMENT_NEGATION = re.compile(
+    r'不承诺替|不答应替|不替他|不替主人|替他操作|不接(?:这|这个)?活'
+)
+#: ②-3 【承诺边界】「求答案 → 直接答」分支的改写。要求其后紧跟标点，
+#:      避免误伤「能直接给步骤的说明」这类正常表达。
+_ANSWER_BRANCH = re.compile(r'直接给步骤[，,。；;：:]')
+#: ② 策略信号总表
+POLICY_MARKER = re.compile(
+    f'{_ROUTING_PLAN.pattern}'
+    f'|{_COMMITMENT_NEGATION.pattern}'
+    f'|{_ANSWER_BRANCH.pattern}'
+)
+#: 段边界：用于切出「首段」，保证 frame 与 policy 落在同一段内。
+#:      不含「，」——泄漏样本的 frame 与 policy 正是被逗号连在同一句里。
+_SEGMENT_BOUNDARY = re.compile(r'[。！？!?；;\n]')
+
+
+def _has_frame_signal(segment: str) -> bool:
+    """段内是否含「内部判定/框架」信号。"""
+    if _ROUTING_VERDICT.search(segment):
+        return True
+    m = _THIRD_PERSON_INTENT.search(segment)
+    if not m:
+        return False
+    # 要求出现在首个逗号前：出现在逗号之后多半是正文里对第三方的正常转述。
+    comma = segment.find("，")
+    return comma == -1 or m.start() < comma
+
+
+def is_decision_narration(text: str) -> bool:
+    """文本是否为「内部决策自述」（模型把内部判定规则写成了正文）。
+
+    见模块内注释：需「内部判定/框架」与「应答策略」两个正交信号在**同一段**内共现。
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    return _has_frame_signal(t) and bool(POLICY_MARKER.search(t))
+
+
+def _strip_one_leading_decision_narration(text: str) -> str:
+    """剥掉开头一段内部决策自述，返回剩余文本（无可剥时原样返回）。"""
+    s = (text or "").lstrip()
+    if not s:
+        return text
+    m = _SEGMENT_BOUNDARY.search(s)
+    end = m.end() if m else len(s)
+    if is_decision_narration(s[:end]):
+        return s[end:]
+    return text
+
+
+def strip_decision_narration(text: str) -> str:
+    """剥离开头的内部决策自述段，保留其后真正的回答正文。
+
+    逐段剥离（最多 6 段），每段以句末标点为界，绝不跨段吞掉正文。
+    """
+    out = text or ""
+    for _ in range(6):
+        stripped = _strip_one_leading_decision_narration(out)
+        if stripped == out:
+            break
+        out = stripped
+    return out.lstrip()
+
 
 def strip_nonhuman_fragments(text: str) -> str:
     """剥掉所有「非人话」片段，只留可能的人类表达。
@@ -118,4 +234,11 @@ def classify_reply(
         candidates.extend(getattr(h, "content", "") for h in (history or []))
         if any(isinstance(c, str) and c.strip() == text for c in candidates):
             return ECHO
+
+    # 4) 内部决策自述：模型把 system prompt 的判定规则写成了正文。
+    #    整条回复若**只有**决策自述（剥掉后不剩实质内容），属退化输出；
+    #    若自述之后还跟了正常回答，交给清洗层剥离前缀后正常发出（不拦）。
+    if is_decision_narration(text):
+        if not has_substantive_text(strip_decision_narration(text)):
+            return MEANINGLESS
     return OK

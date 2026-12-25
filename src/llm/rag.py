@@ -17,11 +17,14 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from dataclasses import dataclass
 from typing import Any, Optional
 
 import numpy as np
+
+from src.llm.rag_topic import extract_topic_anchors, reorder_by_topic_anchors
 
 logger = logging.getLogger(__name__)
 
@@ -366,6 +369,30 @@ def retrieve_relevant_knowledge(
             except Exception as e:
                 # 重排异常绝不阻断主链路，沿用原始顺序
                 logger.debug("[rerank] 重排调用异常，沿用原始顺序: %s", e)
+
+        # 主题锚点纠偏：向量/cross-encoder 易被「钉钉 + 满了」这类高频字面重叠
+        # 带偏（如问会议室却把钉盘扩容文档排第一）。用 jieba + 语料 IDF 提取
+        # 查询主题词，把命中主题的候选稳定前置；不改 score，不改变阈值语义。
+        # 任何异常降级为原顺序，绝不阻断主链路。
+        try:
+            conn = getattr(kb_tool.store, "conn", None)
+            if conn is not None:
+                corpus = conn.execute(
+                    "SELECT d.title, c.content FROM kb_chunks c "
+                    "JOIN kb_documents d ON d.id = c.doc_id "
+                    "WHERE c.status = 'active' OR c.status IS NULL"
+                ).fetchall()
+                anchors = extract_topic_anchors(query, corpus)
+                before = result["results"]
+                result["results"] = reorder_by_topic_anchors(before, anchors)
+                if result["results"] and result["results"][0] is not before[0]:
+                    logger.info(
+                        "[topic-anchor] 主题纠偏生效 anchors=%s -> top1=%s",
+                        [t for t, _ in anchors],
+                        result["results"][0].get("source", ""),
+                    )
+        except (sqlite3.Error, AttributeError, TypeError, ValueError) as e:
+            logger.debug("[topic-anchor] 主题纠偏降级，沿用原顺序: %s", e)
 
         # 取最高相似度（用于置信阈值双保险）
         best_score = max((r.get("score", 0) for r in result["results"]), default=None)

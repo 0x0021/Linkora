@@ -8,6 +8,11 @@ import logging
 import re as _re
 from typing import Any
 
+from src.llm.reply_sanity import (
+    HISTORY_ECHO_HEADER as _RE_HISTORY_ECHO_HEADER,
+    is_outbound_text,
+)
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -422,29 +427,8 @@ _RE_TOOL_CALL_XML = _re.compile(
 #: 违反「【对话摘要】YYYY-MM-DD」输出规范且污染 Web 摘要卡片。落库前整行剥离。
 _RE_MATERIAL_DATE_SEP = _re.compile(r'^\s*=+\s*\d{4}-\d{2}-\d{2}\s*=+\s*$', _re.MULTILINE)
 
-#: ── 历史消息时间/发言人前缀回声（2026-12-04 截图实踩）─────────────────────
-#: prompt_builder 给历史 user 消息加的头部形如「[今天 11:45] 肖邦：」，
-#: system prompt 里也用同一格式举例说明「谁在什么时候说了什么」。弱模型会
-#: 把这行连同原话整段复制进回复开头，再接自己的回答（截图里两者还黏在一起）。
-#: 该头部是**内部上下文格式**，正常对外回复绝不会以它开头，故命中即剥。
-_RE_HISTORY_ECHO_HEADER = _re.compile(
-    r'^\[(?:今天|昨天|前天|\d{1,2}-\d{1,2})\s+\d{1,2}:\d{2}\]\s*[^：:\n]{1,40}[：:]\s*'
-)
-
-#: 纯 UI 占位符：不是人话，绝不能作为对外回复发出。
-#: 2026-12-25 事故：模型把内部历史格式行「[今天 09:32] 某人：[卡片]」
-#: 当回复吐回，清洗只剥掉头部却把 [卡片] 留给对方（与 Web 端
-#: ``core/util.js::_EMPTY_FALLBACK`` 的占位符口径一致）。
-_UI_PLACEHOLDERS = frozenset({
-    "[卡片]", "[图片]", "[图片消息]", "[视频]", "[视频消息]", "[语音]",
-    "[语音消息]", "[文件]", "[应用]", "[应用消息]", "[链接]", "[通话]",
-    "[动态]", "[位置]", "[系统]", "[媒体]", "[消息]", "[草稿]",
-})
-
-
-def is_ui_placeholder_only(text: str) -> bool:
-    """整条回复是否只剩一个 UI 占位符（如 ``[卡片]`` / ``[图片]``）。"""
-    return (text or "").strip() in _UI_PLACEHOLDERS
+#: 历史消息时间/发言人前缀回声头统一由 src.llm.reply_sanity 定义，
+#: 避免判定/剥离两处口径漂移（2026-12-04 / 12-25 截图事故）。
 
 #: 无 incoming_text 时用的兜底答案起点：只在回声头部之后找这些高置信开场白，
 #: 且要求前面至少 12 字符（避免把正常短句里的「可以」之类误当边界）。
@@ -487,9 +471,9 @@ def _strip_echoed_history_line(reply: str, incoming_text: str = "") -> str:
             cut = hit.start() if hit else 0
         if not cut:
             # 只有头部是确定非法的：至少把头部剥掉，不留发言人/时间前缀；
-            # 剥完只剩 [卡片] 这类占位符时整条丢弃，绝不把空壳发给对方。
+            # 剥完只剩空壳时整条丢弃，绝不把 [卡片] 之类发给对方。
             rest = body.lstrip()
-            return "" if is_ui_placeholder_only(rest) else rest
+            return rest if is_outbound_text(rest) else ""
         cleaned = body[cut:].lstrip()
     return cleaned
 
@@ -861,7 +845,13 @@ def sanitize_reply(
             cleaned[:80].replace('\n', ' '),
         )
 
-    return cleaned  # 若清洗后为空（整条都是推理痕迹），返回空串由上游按「空回复」处理，绝不复原泄漏原文
+    # 出口统一闸：清洗后若只剩空壳（纯标点 / 占位符 / 媒体引用 / 空白），
+    # 返回空串由上游按「空回复」抑制，绝不复原原文、绝不让空壳外发。
+    if not is_outbound_text(cleaned):
+        if cleaned:
+            logger.warning("[sanitize] 清洗后仅剩空壳，整条抑制: %r", cleaned[:80])
+        return ""
+    return cleaned
 
 
 def strip_internal_artifacts(text: str) -> str:

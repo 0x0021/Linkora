@@ -271,6 +271,7 @@ class SendDingTool(BaseTool):
         # 【提示词泄漏防线】DING 内容由 LLM 生成且直达他人，与 send_message 同属
         # 绕过 enforce_brevity 的工具直发路径，发送前统一清洗。
         try:
+            from src.llm.reply_sanity import is_outbound_text
             from src.llm.style import sanitize_reply
             cleaned = sanitize_reply(content)
             if cleaned != content:
@@ -278,9 +279,9 @@ class SendDingTool(BaseTool):
                     "[sanitize send_ding] DING 内容含提示词泄漏痕迹，已清洗: %d -> %d 字符",
                     len(content), len(cleaned),
                 )
-                if not cleaned:
-                    return {"error": "DING 内容全部为内部推理痕迹，已拦截不发送"}
                 content = cleaned
+            if not is_outbound_text(content):
+                return {"error": "DING 内容无实质内容（空壳或占位符），已拦截不发送"}
         except Exception:
             logger.warning("[resilience] send_ding 清洗失败，按原文发送", exc_info=True)
         if ding_type not in ("app", "sms", "call"):

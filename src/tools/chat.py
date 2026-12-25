@@ -197,6 +197,7 @@ class SendMessageTool(BaseTool):
         # 在发送前统一清洗；清洗后为空说明整段都是泄漏内容，拒发。
         if text:
             try:
+                from src.llm.reply_sanity import is_outbound_text
                 from src.llm.style import sanitize_reply
                 cleaned_text = sanitize_reply(text)
             except Exception:
@@ -207,9 +208,9 @@ class SendMessageTool(BaseTool):
                     "[sanitize send_message] 工具直发文本含提示词泄漏痕迹，已清洗: %d -> %d 字符",
                     len(text), len(cleaned_text),
                 )
-                if not cleaned_text and msg_type in ("text", "markdown", "auto"):
-                    return {"error": "消息内容全部为内部推理痕迹，已拦截不发送"}
                 text = cleaned_text
+            if msg_type in ("text", "markdown", "auto") and not is_outbound_text(text):
+                return {"error": "消息内容无实质内容（空壳或占位符），已拦截不发送"}
 
         # 解析目标（群/单聊）
         group = chat_id if chat_type == "group" else None

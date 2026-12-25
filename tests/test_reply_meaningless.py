@@ -35,12 +35,12 @@ def test_ui_placeholder_and_history_echo_blocked():
     """2026-12-25 事故：模型回声内部历史行「[今天 09:32] 某人：[卡片]」，
     清洗只剥头部把 [卡片] 当回复发出。纯 UI 占位符与带历史头的回声一律拦下。
     """
-    from src.llm.agent_steps.reply import _is_verbatim_user_echo
     from src.llm.reply import sanitize_reply
+    from src.llm.reply_sanity import classify_reply
 
     for t in ["[卡片]", "[图片]", "[文件]", "[今天 09:32] 某人：[卡片]"]:
         assert _is_meaningless_reply(t) is True, repr(t)
-        assert _is_verbatim_user_echo(t, "", []) is True, repr(t)
+        assert classify_reply(t) == "meaningless", repr(t)
     # 清洗层最后一道防线：即使绕过防呆，也不能把 [卡片] 留作正文
     assert sanitize_reply("[今天 09:32] 某人：[卡片]") == ""
     # 正常带实质内容的回复不误伤

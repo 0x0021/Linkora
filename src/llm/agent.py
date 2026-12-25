@@ -14,6 +14,7 @@ from src.llm.style import Citation
 from src.llm.rag_inject import inject_rag_knowledge  # noqa: F401  # 保留以兼容测试 monkey-patch
 from src.llm.message_wrap import wrap_incoming_message  # noqa: F401  # 保留以兼容测试 monkey-patch
 from src.llm.reply_helper import ensure_complete_reply
+from src.llm.stream_helper import StreamDegenerate
 from src.llm.client import LLMClient, LLMResponse
 from src.llm.prompt_builder import PromptBuilder
 from src.llm.tool_orchestrator import ToolOrchestrator
@@ -561,7 +562,7 @@ class LLMAgent:
         return _process_message_fn(self, message, history, disposition, intent_action, enable_stream)
 
 
-    def _handle_stream_response(self, stream, message: Message) -> Iterator[str]:
+    def _handle_stream_response(self, stream, message: Message) -> Iterator[str | StreamDegenerate]:
         """处理流式 LLM 响应，发送占位消息并逐步更新。"""
         return _handle_stream_response(stream, message, self)
 

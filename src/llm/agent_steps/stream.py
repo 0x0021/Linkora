@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 from typing import Iterator
 
+from src.llm.reply_sanity import MEANINGLESS, classify_reply, is_outbound_text
+from src.llm.stream_helper import StreamDegenerate
 from src.llm.style import gate_reply
 
 logger = logging.getLogger(__name__)
@@ -28,18 +30,31 @@ def handle_stream_response(
     stream,
     message,
     agent,
-) -> Iterator[str]:
+    history=(),
+) -> Iterator[str | StreamDegenerate]:
     """处理流式 LLM 响应，发送占位消息并逐步更新。
 
     委托给 src.llm.stream_helper.handle_stream_response，
     传入 agent 上的方法引用以维持与 agent._handle_stream_response 的接口一致。
+    退化/空壳终态与非流式共用 src.llm.reply_sanity 判定口径。
     """
     from src.llm.stream_helper import handle_stream_response as _helper
+
+    def _is_degenerate(accumulated: str, final_text: str) -> str:
+        reason = classify_reply(
+            accumulated,
+            incoming_text=getattr(agent, "_last_incoming_text", ""),
+            history=history,
+        )
+        return reason or ("" if is_outbound_text(final_text) else MEANINGLESS)
+
     yield from _helper(
         stream,
         message,
         agent.im_adapter,
-        enforce_brevity_fn=agent._enforce_brevity,
-        ensure_complete_fn=agent._ensure_complete_reply,
+        # agent 上的方法是绑定方法（只收 reply / text），适配 helper 的两参契约
+        enforce_brevity_fn=lambda _a, text: agent._enforce_brevity(text),
+        ensure_complete_fn=lambda text, _c: agent._ensure_complete_reply(text),
         gate_reply_fn=lambda reply, user_name, user_title: gate_reply(reply, user_name, user_title),
+        is_degenerate_fn=_is_degenerate,
     )

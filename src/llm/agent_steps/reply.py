@@ -14,14 +14,9 @@ from src.llm.client import LLMResponse
 from src.llm.exceptions import LLMProcessingError, LLMRateLimitExhaustedError
 from src.llm.usage_ledger import purpose_scope
 from src.llm.rag_strict import resolve_strict_mode
-from src.llm.reply import (
-    _RE_HISTORY_ECHO_HEADER,
-    enforce_brevity,
-    gate_reply,
-    is_ui_placeholder_only,
-    strip_internal_artifacts,
-)
+from src.llm.reply import enforce_brevity, gate_reply, strip_internal_artifacts
 from src.llm.reply_helper import ensure_complete_reply
+from src.llm.reply_sanity import ECHO, MEANINGLESS, classify_reply
 from src.llm.reaction_resolution import (
     build_resolution_note,
     collect_owner_resolved_msg_ids,
@@ -58,67 +53,13 @@ _EMPTY_CORRECTION_NOTE = (
 
 
 def _is_verbatim_user_echo(reply: str, incoming_text: str, history) -> bool:
-    """回复是否逐字等于本轮上下文里某条用户消息原文（短句不判，避免误伤寒暄）。
-
-    ★ 2026-12-16 截图事故：对方发图（真人 mediaId 不走 OCR），正文是裸
-    ``[图片消息](mediaId=@lQ...)``；模型把类型标记原样吐回 ``[图片消息]``。
-    该串剥掉媒体标记后为空、且仅 6 字，正好同时躲过「逐字相等」（incoming 带
-    mediaId）和「<8 字短句豁免」两道判定而被发出。纯媒体占位符（剥标记后
-    无一字人话）不可能是有效回复，不受短句豁免，直接判复述。
-    """
-    text = reply.strip()
-    if not text:
-        return False
-    # 纯媒体占位符（[图片消息] / [图片] / 多条拼接 等）：无论多短都判复述。
-    # 正常人话即使很短（你好/收到/这个标记叫什么）剥完仍非空，不会被误伤。
-    from src.utils.media_text import strip_media_refs
-    if not strip_media_refs(text, placeholder="").strip():
-        return True
-    # 纯 UI 占位符，或「[今天 HH:MM] 姓名：[卡片]」这类历史格式行回声
-    if is_ui_placeholder_only(text):
-        return True
-    m = _RE_HISTORY_ECHO_HEADER.match(text)
-    if m and is_ui_placeholder_only(text[m.end():]):
-        return True
-    if len(text) < 8:
-        return False
-    candidates = [incoming_text]
-    candidates.extend(getattr(h, "content", "") for h in (history or []))
-    return any(
-        isinstance(c, str) and c.strip() == text
-        for c in candidates
-    )
+    """判定兼容包装：统一口径见 src.llm.reply_sanity.classify_reply。"""
+    return classify_reply(reply, incoming_text=incoming_text, history=history) == ECHO
 
 
 def _is_meaningless_reply(reply: str) -> bool:
-    """回复是否无实质内容：剥掉媒体标记后只剩标点/符号/空白，无任何可读信息。
-
-    2026-12-17 王小青事故：agnes-2.5-flash 对明确指令退化输出单个「.」，
-    原样发出。纯标点回复无语义，一律拦下重试；emoji（Unicode So 类）有
-    语义（「👍」是有效答复），不剥、不受影响；「¥100」「3楼」含数字/汉字
-    保留，不误伤。
-    """
-    from unicodedata import category
-
-    from src.utils.media_text import strip_media_refs
-    text = (reply or "").strip()
-    if not text:
-        return False  # 空回复由调用方按原有逻辑处理，不在此判
-    # 先剥内部历史消息格式头，否则头部的时间/姓名会遮盖「只剩 [卡片]」的退化回复
-    m = _RE_HISTORY_ECHO_HEADER.match(text)
-    if m:
-        text = text[m.end():].strip()
-    if is_ui_placeholder_only(text):
-        return True  # 纯 UI 占位符无语义，不可能是有效回复
-    if not strip_media_refs(text, placeholder="").strip():
-        return True  # 纯媒体占位符与防复述判定口径一致
-    # 剥掉后是否还有实质字符：标点/分隔符/控制格式(P/Z/C)与数学修饰符号(Sm/Sk)
-    # 不算实质；emoji(So) 与货币符号(Sc) 算实质（「👍」是有效答复）
-    def _substantive(c: str) -> bool:
-        cat = category(c)
-        return not (cat[0] in {"P", "Z", "C"} or cat in {"Sm", "Sk"})
-
-    return not any(_substantive(c) for c in strip_media_refs(text, placeholder=""))
+    """判定兼容包装：统一口径见 src.llm.reply_sanity.classify_reply。"""
+    return classify_reply(reply) == MEANINGLESS
 
 
 def _owner_ids_from_adapter(adapter) -> set[str]:
@@ -290,6 +231,21 @@ def process_message(
         return finalize_trace(agent, reply, t_start, stages_pre,
                               llm_latency_ms, llm_rounds, last_usage)
 
+    def _handle_degenerate(reply: str, reason: str) -> bool:
+        """非人话回复统一处置：纠正重试一次，之后整条抑制。True=已抑制，False=已注入纠正继续下一轮。"""
+        nonlocal echo_retried
+        logger.warning(
+            "[防%s] LLM 回复无实质内容，已拦截（%d 字）: %s",
+            "复述" if reason == ECHO else "退化输出",
+            len(reply), reply[:60],
+        )
+        if not echo_retried and llm_rounds < max_rounds:
+            echo_retried = True
+            correction = _ECHO_CORRECTION_NOTE if reason == ECHO else _EMPTY_CORRECTION_NOTE
+            messages.append({"role": "system", "content": correction})
+            return False
+        return True
+
     logger.info("LLM 代理正在处理来自 %s 的消息（轮次限制: %d，工具数: %d）",
                 message.sender_name, max_rounds, len(tools))
 
@@ -321,8 +277,14 @@ def process_message(
             llm_rounds = round_num
 
             if use_stream and hasattr(response, "__iter__"):
-                for _ in handle_stream_response(response, message, agent):
-                    pass
+                from src.llm.stream_helper import StreamDegenerate
+                stream_outcome = ""
+                for item in handle_stream_response(response, message, agent, history=history):
+                    stream_outcome = item
+                if isinstance(stream_outcome, StreamDegenerate):
+                    if _handle_degenerate(stream_outcome.text, stream_outcome.reason):
+                        return _finalize(_mk_reply(text=""))
+                    continue
                 return _finalize(_mk_reply(already_sent=True))
 
             if isinstance(response, LLMResponse) and response.usage:
@@ -348,18 +310,10 @@ def process_message(
 
         if response.content and not response.tool_calls:
             reply = response.content.strip()
-            echo = _is_verbatim_user_echo(reply, agent._last_incoming_text, history)
-            meaningless = _is_meaningless_reply(reply)
-            if echo or meaningless:
-                logger.warning(
-                    "[防%s] LLM 回复无实质内容，已拦截（%d 字）: %s",
-                    "复述" if echo else "退化输出",
-                    len(reply), reply[:60],
-                )
-                if not echo_retried and round_num < max_rounds:
-                    echo_retried = True
-                    correction = _ECHO_CORRECTION_NOTE if echo else _EMPTY_CORRECTION_NOTE
-                    messages.append({"role": "system", "content": correction})
+            reason = classify_reply(
+                reply, incoming_text=agent._last_incoming_text, history=history)
+            if reason:
+                if not _handle_degenerate(reply, reason):
                     continue
                 # 纠正后仍无效：整条抑制（不刷新冷却，让后续真实请求照常处理）
                 return _finalize(_mk_reply(text=""))

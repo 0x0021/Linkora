@@ -8,6 +8,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+LABEL org.opencontainers.image.licenses="LicenseRef-MITNC-1.1"
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
         ca-certificates \

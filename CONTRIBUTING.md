@@ -81,4 +81,4 @@ KMP_DUPLICATE_LIB_OK=TRUE pytest
 
 ## 许可
 
-贡献即表示你同意以 **GPL-3.0** 许可证发布你的改动。详见 [LICENSE](LICENSE)。
+贡献即表示你同意以 **MITNC-1.1** 许可证发布你的改动。详见 [LICENSE](LICENSE)。

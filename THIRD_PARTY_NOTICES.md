@@ -1,6 +1,6 @@
 # 第三方开源组件声明
 
-灵桥 Linkora 本体以 **GNU GPL-3.0-or-later** 发布（见 [LICENSE](LICENSE)）。
+灵桥 Linkora 本体自 v1.1.0 起以 **MITNC-1.1**（`LicenseRef-MITNC-1.1`）发布（见 [LICENSE](LICENSE)）；v1.0.x 及更早版本仍以 **GNU GPL-3.0-or-later** 发布。
 本文件列出 Linkora 在运行、构建、测试过程中**引用或分发**的全部第三方开源组件及其许可证，
 既是合规义务的履行（署名 / 保留声明），也方便使用者做二次分发的许可证审计。
 
@@ -229,14 +229,16 @@ CI 与 Docker 均安装该锁文件，因此它们同样会被分发进镜像与
 
 ### 7.1 主许可证与第三方许可证的兼容性
 
-Linkora 以 **GPL-3.0-or-later** 发布，与下表所有第三方许可证均**兼容**：
+Linkora 以 **MITNC-1.1** 发布。MITNC 是 MIT 式授权加文本与数据挖掘权保留，属 source-available 许可，非 OSI 开源；下表所列第三方许可证均可随 Linkora 一并分发，但**各自保留原许可证，不得整体改标为 MITNC**。反向不兼容：MITNC 代码不可并入 GPL / AGPL 组合作品。
 
-| 第三方许可证 | 是否与 GPL-3.0 兼容 | 分发时的义务 |
+| 第三方许可证 | 与 MITNC-1.1 组合分发 | 分发时的义务 |
 | --- | --- | --- |
 | MIT / BSD-2 / BSD-3 / ISC / MIT-0 | ✅ 兼容 | 保留版权声明与许可证全文 |
 | Apache-2.0 | ✅ 兼容 | 保留 NOTICE 与许可证；若修改其文件需标注 |
-| MPL-2.0（certifi、tqdm） | ✅ 兼容（文件级 copyleft） | 修改这些组件自身文件时须公开该文件源码 |
+| MPL-2.0（certifi、tqdm） | ✅ 兼容（文件级 copyleft） | 这些文件自身仍按 MPL-2.0 分发；修改时须公开该文件源码 |
 | PSF-2.0 / Unlicense | ✅ 兼容 | 保留版权声明 |
+
+Font Awesome 图标（CC BY 4.0）与字体（SIL OFL 1.1）的署名与捆绑义务见 §7.3，同样不随主协议变更。
 
 ### 7.2 已移除的 AGPL 组件：PyMuPDF → pypdfium2 替换记录
 
@@ -284,7 +286,8 @@ Font Awesome Free 的**图标**采用 CC BY 4.0，署名是**硬性要求**（�
 
 | 许可证 | 全文地址 |
 | --- | --- |
-| GPL-3.0 | https://www.gnu.org/licenses/gpl-3.0.txt （亦见本仓库 [LICENSE](LICENSE)） |
+| MITNC-1.1 | https://github.com/the-shop/mitnc/blob/v1.1/LICENSE （亦见本仓库 [LICENSE](LICENSE)） |
+| GPL-3.0（v1.0.x 及更早版本） | https://www.gnu.org/licenses/gpl-3.0.txt |
 | Apache-2.0 | https://www.apache.org/licenses/LICENSE-2.0 |
 | MIT | https://opensource.org/license/mit |
 | BSD-2-Clause | https://opensource.org/license/bsd-2-clause |

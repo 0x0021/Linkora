@@ -8,7 +8,7 @@
 —— 连接企业智能，桥接无限可能。
 
 ![Python](https://img.shields.io/badge/Python-%E2%89%A53.14-3776AB?logo=python&logoColor=white)![FastAPI](https://img.shields.io/badge/Web-FastAPI-009688?logo=fastapi&logoColor=white)![Platforms](https://img.shields.io/badge/平台-钉钉%20%7C%20飞书%20%7C%20企微-4a86e8)![Docker](https://img.shields.io/badge/部署-Docker%20Compose-2496ED?logo=docker&logoColor=white)
-![CI](https://github.com/0x0021/Linkora/actions/workflows/ci.yml/badge.svg)![Release](https://img.shields.io/github/v/release/0x0021/Linkora?label=Release&color=blue)![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![CI](https://github.com/0x0021/Linkora/actions/workflows/ci.yml/badge.svg)![Release](https://img.shields.io/github/v/release/0x0021/Linkora?label=Release&color=blue)[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
 ![Linkora · 灵桥](docs/assets/brand/linkora-hero-light.png#gh-light-mode-only)
 ![Linkora · 灵桥](docs/assets/brand/linkora-hero-dark.png#gh-dark-mode-only)
@@ -399,10 +399,12 @@ Linkora 站在一堆优秀的开源项目肩上。完整的第三方组件清单
 
 ## License
 
-本项目基于 **GNU General Public License v3.0 (GPL-3.0)** 发布。
+自 v1.1.0 起，本项目基于 [MIT + No Capture License (MITNC-1.1)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) 发布（SPDX: `LicenseRef-MITNC-1.1`）。v1.0.x 及更早版本仍按 GPL-3.0-or-later 发布。
 
 - 完整许可证文本见 [LICENSE](LICENSE)。
-- 您可以自由地使用、修改和分发本项目的源代码；任何分发（含修改后版本）都必须以 GPL-3.0 开源，并保留原始版权声明与许可证。
+- NC 是 No Capture，不是 NonCommercial：使用、修改、分发、商用与再许可都自由，不要求衍生作品开源。
+- 协议保留文本与数据挖掘权（EU 2019/790 Art. 4(3)），针对「用公开作品训练通用模型，同时又对公众做不对称研究限制或 VIP 门控」的机构；这类机构不获得授权，停止相关行为并连续 30 天公开可验证地补救后自动恢复。
+- 分发时请保留版权声明、许可证全文与 SPDX 标识。第三方组件各自的许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - 本项目按"现状"（as-is）提供，不提供任何明示或暗示的担保。
 
 使用过程中请遵守所在组织各办公平台（钉钉 / 飞书 / 企业微信）开放平台的相关规范与权限要求。

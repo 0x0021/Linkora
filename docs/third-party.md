@@ -1,6 +1,6 @@
 # 第三方组件声明
 
-灵桥 Linkora 本体以 **GNU GPL-3.0-or-later** 发布（[LICENSE](https://github.com/0x0021/Linkora/blob/main/LICENSE)）。
+灵桥 Linkora 本体自 v1.1.0 起以 **MITNC-1.1**（`LicenseRef-MITNC-1.1`）发布（[LICENSE](https://github.com/0x0021/Linkora/blob/main/LICENSE)）；v1.0.x 及更早版本仍为 GNU GPL-3.0-or-later。
 本页列出 Linkora 在运行、构建、测试过程中引用或分发的第三方开源组件及其许可证。
 
 > 本页是仓库根目录
@@ -86,9 +86,11 @@ LLM / Embedding 服务（云端 API 或本地 Ollama、LM Studio、vLLM 等）�
 
 ### 主许可证兼容性
 
-Linkora 以 **GPL-3.0-or-later** 发布，与以下第三方许可证均兼容：
+Linkora 以 **MITNC-1.1** 发布。MITNC 是 MIT 式授权加文本与数据挖掘权保留，属 source-available 许可，
+非 OSI 开源；与以下第三方许可证组合分发均兼容，各自保留原许可证，不整体改标为 MITNC：
 MIT、BSD-2-Clause、BSD-3-Clause、ISC、MIT-0、Apache-2.0、MPL-2.0（文件级 copyleft）、
 PSF-2.0、Unlicense、CC0。**本项目当前不含 AGPL 组件**（历史上的 PyMuPDF 依赖已移除）。
+反向不兼容：MITNC 代码不可并入 GPL / AGPL 组合作品。
 
 ### 已移除的 AGPL 组件（PyMuPDF → pypdfium2）
 
@@ -120,7 +122,8 @@ Font Awesome Free 的**图标**采用 CC BY 4.0，署名是硬性要求。任何
 
 | 许可证 | 全文地址 |
 | --- | --- |
-| GPL-3.0 | https://www.gnu.org/licenses/gpl-3.0.txt |
+| MITNC-1.1 | https://github.com/the-shop/mitnc/blob/v1.1/LICENSE |
+| GPL-3.0（v1.0.x 及更早版本） | https://www.gnu.org/licenses/gpl-3.0.txt |
 | Apache-2.0 | https://www.apache.org/licenses/LICENSE-2.0 |
 | MIT | https://opensource.org/license/mit |
 | BSD-2-Clause | https://opensource.org/license/bsd-2-clause |

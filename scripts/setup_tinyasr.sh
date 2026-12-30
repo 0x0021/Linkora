@@ -14,8 +14,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODEL_DIR="$ROOT/data/models/tinyasr"
 SRC_DIR="$ROOT/data/tinyasr-src"
 REV="c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
-RAW="https://raw.githubusercontent.com/dkaraush/tinyasr/$REV"
-HF="https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+RAW="${TINYASR_SOURCE_BASE:-https://raw.githubusercontent.com/dkaraush/tinyasr/$REV}"
+# 默认走国内可达的 HF 镜像；生产机直连 huggingface.co 会 TCP 超时
+HF="${TINYASR_MODEL_BASE:-https://hf-mirror.com/TelegramMessenger/TinyASR/resolve/main/models}"
+CURL="curl -fsSL --connect-timeout 15 --max-time 180 --retry 1"
 
 CHECK=0
 FORCE=0
@@ -63,7 +65,7 @@ for m in "${MODELS[@]}"; do
         continue
     fi
     log "下载模型: $m"
-    curl -fsSL --retry 3 "$HF/$m" -o "$MODEL_DIR/$m"
+    $CURL "$HF/$m" -o "$MODEL_DIR/$m"
     gzip -dkf "$MODEL_DIR/$m"
     rm -f "$MODEL_DIR/$m"
 done
@@ -78,7 +80,7 @@ if [ "$FORCE" -eq 1 ] || [ "$NEED_SRC" -eq 1 ]; then
     mkdir -p "$SRC_DIR/src/lid"
     for f in "${SRC_FILES[@]}"; do
         mkdir -p "$SRC_DIR/$(dirname "$f")"
-        curl -fsSL --retry 3 "$RAW/$f" -o "$SRC_DIR/$f"
+        curl -fsSL --connect-timeout 10 --max-time 30 --retry 0 "$RAW/$f" -o "$SRC_DIR/$f"
     done
 fi
 

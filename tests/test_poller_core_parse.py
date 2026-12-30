@@ -18,6 +18,7 @@ class FakeParse(ParseMixin):
         self.config = MagicMock()
         self.config.skip_msg_types = set()
         self.config.image_ocr_enabled = False
+        self.config.voice_asr_enabled = False
         self.config.graceful_fallback_msg_types = set()
 
     def _is_system_sender(self, sender_name: str) -> bool:
@@ -74,6 +75,14 @@ class TestEffectiveSkipTypes:
         fp.config.image_ocr_enabled = True
         result = fp._effective_skip_types()
         assert "image" not in result
+        assert "video" in result
+
+    def test_voice_asr_enabled_excludes_voice(self):
+        fp = FakeParse()
+        fp.config.skip_msg_types = {"image", "video", "voice"}
+        fp.config.voice_asr_enabled = True
+        result = fp._effective_skip_types()
+        assert "voice" not in result
         assert "video" in result
 
     def test_graceful_fallback_excludes(self):

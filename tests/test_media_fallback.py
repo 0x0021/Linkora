@@ -79,7 +79,7 @@ def test_config_defaults():
 
 
 def test_effective_skip_includes_media():
-    cfg = PollerConfig()
+    cfg = PollerConfig(voice_asr_enabled=False)
     poller = MessagePoller.__new__(MessagePoller)
     poller.config = cfg
     eff = poller._effective_skip_types()

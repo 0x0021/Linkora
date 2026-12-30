@@ -23,3 +23,4 @@ class Message:
     is_withdrawn: bool = False  # True=消息已被撤回
     is_archived: bool = False  # True=已归档（旧消息压缩）
     thread_id: str = ""  # 话题(Thread)归属：openConvThreadId；非空表示消息位于某话题下
+    voice_asr_failed: bool = False  # True=语音转写已启用但下载/解码/识别失败，入站应静默跳过

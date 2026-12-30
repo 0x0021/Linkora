@@ -97,7 +97,7 @@ class PollerConfig(BaseModel):
     skip_msg_types: list[str] = Field(default_factory=lambda: [
         "system", "app", "file", "call", "read_receipt",
         "calendar", "schedule", "voice", "video", "feedCard"
-    ])  # 跳过的消息类型（image 不再默认跳过，改由 image_ocr_enabled 控制；read_receipt 为已读回执类通知；calendar/schedule 为日程/会议邀请卡片；voice/video/feedCard 为语音/视频/图文卡片，均无需 AI 回复）
+    ])  # 跳过的消息类型（image 不再默认跳过，改由 image_ocr_enabled 控制；voice 在 voice_asr_enabled 时同样不跳过；read_receipt 为已读回执类通知；calendar/schedule 为日程/会议邀请卡片；video/feedCard 为视频/图文卡片，均无需 AI 回复）
     # 注：oa 已从默认跳过列表移除——别人转来的 OA 审批需由 bot 识别并处理
     #（系统 OA 通知的发送方会被 _is_system_sender 判为 system 类型，仍会被跳过，不会误触）。
     # 历史死项已清理：action_card（类型映射后落值为 app，已由 app 覆盖）、
@@ -110,6 +110,14 @@ class PollerConfig(BaseModel):
     # 图片消息处理：启用后自动下载截图并 OCR 提取文字，让 LLM 能"看懂"图片内容
     image_ocr_enabled: bool = True
     image_temp_dir: str = DEFAULT_TMP_IMAGES_DIR  # OCR 图片持久化目录（按聊天对象子目录组织）
+    # 语音消息本地转写（TinyASR，Apache-2.0，zh 模型 ~35.5 MiB，纯本地推理）：
+    # 启用后下载对方语音 → ffmpeg 解码为 16 kHz 单声道 PCM → TinyASR 转写 → 注入正文供 LLM 回复。
+    # 二进制与模型由 scripts/setup_tinyasr.sh 准备在 data/models/tinyasr/；缺失时优雅降级（不阻断收消息）。
+    voice_asr_enabled: bool = True
+    voice_asr_lang: str = "zh"  # TinyASR 语言码（zh=简体中文）
+    voice_asr_timeout_seconds: int = 60  # ffmpeg / tinyasr-cli 单步超时（秒）
+    voice_asr_model_dir: str = ""  # 空=默认 data/models/tinyasr
+    voice_asr_cli_path: str = ""  # 空=使用 <model_dir>/tinyasr-cli
     # 目标组织（多组织环境下只轮询该组织的会话，避免反复触发跨组织权限验证/弹窗）。
     # 留空 = 自动使用当前登录的 DWS profile 所属组织；否则填 dws profile list 里的 corpId。
     # 跨组织会话会被持久化跳过（加入无效会话黑名单），不再每轮重试。

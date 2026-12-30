@@ -651,6 +651,10 @@ class MessageLoopMixin(EngineMixinBase):
                     image_path=_resolve_merge_image_path(messages),
                     # 合并消息继承话题归属（取首条非空），保证回复仍落在原话题。
                     thread_id=next((m.thread_id for m in messages if m.thread_id), ""),
+                    voice_asr_failed=(
+                        merged_type == "voice"
+                        and all(getattr(m, "voice_asr_failed", False) for m in messages)
+                    ),
                 )
                 logger.info("[防抖] 合并了 %d 条消息 (类型=%s): %s", len(messages), merged_type, merged_content[:100])
 

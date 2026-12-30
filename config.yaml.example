@@ -118,6 +118,12 @@ platforms:
       # —— 图片 OCR ——
       image_ocr_enabled: true                       # 启用后下载截图并 OCR，让 LLM 能"看懂"图片
       image_temp_dir: ./data/tmp_images             # OCR 临时下载目录（处理完即删）
+      # —— 语音转写（TinyASR 本地推理，无需联网；bash scripts/setup_tinyasr.sh 安装） ——
+      voice_asr_enabled: true                       # 启用后把同事语音消息转写成文字供分身理解并回复
+      voice_asr_lang: zh                            # 模型语言码（zh=简体中文）
+      voice_asr_timeout_seconds: 60                 # ffmpeg / 转写单步超时（秒）
+      voice_asr_model_dir: ''                       # 空=默认 data/models/tinyasr
+      voice_asr_cli_path: ''                        # 空=使用 <model_dir>/tinyasr-cli
       # —— 多组织 / 跨组织 ——
       target_org_corp_id: ''                        # 多组织环境下仅轮询该组织；留空=当前登录 profile 所属组织
       # —— 会话黑名单容错 ——
@@ -195,6 +201,11 @@ platforms:
   #     skip_notification_sender_ids: []
   #     image_ocr_enabled: true
   #     image_temp_dir: ./data/tmp_images
+  #     voice_asr_enabled: true
+  #     voice_asr_lang: zh
+  #     voice_asr_timeout_seconds: 60
+  #     voice_asr_model_dir: ''
+  #     voice_asr_cli_path: ''
   #     target_org_corp_id: ''
   #     blacklist_min_consecutive_failures: 3
   #     blacklist_reconcile_every: 20
@@ -262,6 +273,11 @@ platforms:
   #     skip_notification_sender_ids: []
   #     image_ocr_enabled: true
   #     image_temp_dir: ./data/tmp_images
+  #     voice_asr_enabled: true
+  #     voice_asr_lang: zh
+  #     voice_asr_timeout_seconds: 60
+  #     voice_asr_model_dir: ''
+  #     voice_asr_cli_path: ''
   #     target_org_corp_id: ''
   #     blacklist_min_consecutive_failures: 3
   #     blacklist_reconcile_every: 20

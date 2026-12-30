@@ -383,8 +383,15 @@ class InboundMixin(EngineMixinBase):
             return True
 
         # === 过滤不需要回复的系统/自动消息类型 ===
-        skip_types = set(resolve_poller_config(self.config).skip_msg_types) - set(
-            getattr(resolve_poller_config(self.config), "graceful_fallback_msg_types", []))
+        poller_cfg = resolve_poller_config(self.config)
+        skip_types = set(poller_cfg.skip_msg_types) - set(
+            getattr(poller_cfg, "graceful_fallback_msg_types", []))
+        if getattr(poller_cfg, "voice_asr_enabled", False):
+            skip_types.discard("voice")
+        # 语音转写已启用但下载/识别失败：无有效文本可供 LLM 理解，静默跳过
+        if message.msg_type == "voice" and getattr(message, "voice_asr_failed", False):
+            logger.info("跳过语音转写失败的语音消息（来自 %s）", message.sender_name)
+            return True
         if message.msg_type in skip_types:
             logger.info(
                 "跳过 %s 类型消息（来自 %s，内容: %s）",

@@ -203,6 +203,8 @@ class ParseMixin(PollerMixinBase):
             getattr(self.config, "graceful_fallback_msg_types", []))
         if self.config.image_ocr_enabled:
             skip.discard("image")
+        if getattr(self.config, "voice_asr_enabled", False):
+            skip.discard("voice")
         return skip
 
     def _detect_msg_type(self, raw: dict) -> str:
@@ -535,6 +537,7 @@ class ParseMixin(PollerMixinBase):
         # - 我（主人）发送的：不 OCR，但下载保存，便于对话框里展示
         # - 他人图片 + OCR 关闭：不下载不识别（保持空，下游按 OCR 关闭逻辑跳过）
         image_path = ""
+        voice_asr_failed = False
         # 历史回填模式（_skip_ocr=True）：完全跳过图片下载 / OCR / 卡片图下载，只存文本。
         # 这样「全部历史」同步不触发重型图片管线，速度显著提升；图片可在日常轮询时补齐。
         if not self._skip_ocr and msg_type == "image":
@@ -578,6 +581,28 @@ class ParseMixin(PollerMixinBase):
                 raw, chat_id, chat_name or sender or "文件", msg_id, msg_type)
             if local_path:
                 content = f"{content}\n[本地文件] {local_path}"
+            if msg_type == "voice" and getattr(self.config, "voice_asr_enabled", False):
+                # 语音消息转写：下载后的 AMR/OPUS/MP3 交给 TinyASR 本地识别，
+                # 把转写文本注入正文供 LLM 理解。失败仅标记 voice_asr_failed，不阻断收消息。
+                transcript = ""
+                if local_path:
+                    try:
+                        from src.asr.tinyasr import transcribe_voice_file
+
+                        transcript = transcribe_voice_file(
+                            local_path,
+                            lang=getattr(self.config, "voice_asr_lang", "zh") or "zh",
+                            model_dir=getattr(self.config, "voice_asr_model_dir", "") or None,
+                            cli_path=getattr(self.config, "voice_asr_cli_path", ""),
+                            timeout=float(getattr(self.config, "voice_asr_timeout_seconds", 60) or 60),
+                        )
+                    except (OSError, RuntimeError, ValueError) as e:
+                        logger.warning("[轮询器] 语音转写失败（降级为静默跳过）: %s", e)
+                if transcript:
+                    content = f"{content}\n[语音转写] {transcript}"
+                    logger.info("[轮询器] 语音转写完成: %s -> %s", msg_id[:20], transcript[:80])
+                else:
+                    voice_asr_failed = True
 
         # 把已下载媒体的本地绝对路径追加到正文，便于分身引用/转发
         # （图片路径来自 image_path 相对路径，需还原为绝对路径）
@@ -603,6 +628,7 @@ class ParseMixin(PollerMixinBase):
             raw=raw,
             image_path=image_path,
             thread_id=thread_id,
+            voice_asr_failed=voice_asr_failed,
         )
 
     def _extract_image_caption(self, raw: dict) -> str:

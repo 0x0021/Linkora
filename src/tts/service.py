@@ -111,13 +111,21 @@ def should_use_voice(message: Any, cfg: Any, adapter_type: str) -> bool:
 
 
 def _extract_task_id(resp: Any) -> str:
-    """从 dws 发送返回里取 openTaskId（兼容顶层与嵌套 result 两种形态）。"""
+    """从 dws 发送返回里取 openTaskId（兼容扁平与 data/result 多层包裹）。"""
     if not isinstance(resp, dict):
         return ""
-    nested = resp.get("result")
-    if isinstance(nested, dict) and nested.get("openTaskId"):
-        return str(nested["openTaskId"])
-    return str(resp.get("openTaskId") or "")
+    candidates = [resp]
+    for key in ("data", "result"):
+        nested = resp.get(key)
+        if isinstance(nested, dict):
+            candidates.append(nested)
+            inner = nested.get("result")
+            if isinstance(inner, dict):
+                candidates.append(inner)
+    for item in candidates:
+        if item.get("openTaskId"):
+            return str(item["openTaskId"])
+    return ""
 
 
 def send_voice_reply(

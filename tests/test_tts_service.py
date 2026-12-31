@@ -167,6 +167,18 @@ def test_send_failure_has_step():
     assert ei.value.step == "send"
 
 
+def test_task_id_extracted_from_data_envelope():
+    """dws 真实发送返回为 {"data": {"result": {"openTaskId": ...}}} 时必须取到真 taskId。"""
+    class EnvDws(FakeDws):
+        def chat_message_send(self, **kwargs):
+            super().chat_message_send(**kwargs)
+            return {"data": {"result": {"openTaskId": "real-task-1"}, "success": True}, "meta": {}}
+
+    res = send_voice_reply("你好。", message=_msg(chat_type="single"), dws=EnvDws(), cfg=_cfg())
+    assert res["voice"]["task_ids"] == ["real-task-1"]
+    assert res["result"]["openTaskId"] == "real-task-1"
+
+
 def test_should_use_voice_matrix():
     voice_msg = _msg(msg_type="voice")
     text_msg = _msg(msg_type="text")

@@ -1463,7 +1463,12 @@ def run_web(port: int = 8000, host: str | None = None):
 
     # 设置 uvicorn 日志级别为 WARNING，只显示警告和错误
     # 这样静态资源的 DEBUG 日志和非 API 请求的 INFO 日志都不会显示
-    uvicorn.run(app, host=host or "127.0.0.1", port=port, log_level="warning")
+    #
+    # timeout_keep_alive：uvicorn 默认 5s，会与前端 5s 轮询（仪表盘 stream-data、
+    # 日志页等）首尾相接——浏览器恰好复用刚被服务端关闭的空闲连接，Safari 报
+    # 「网络连接已中断」/ TypeError: Load failed，请求直接丢失。调到 65s 彻底
+    # 错开轮询周期（与 nginx keepalive_timeout 75s 同类取值）。
+    uvicorn.run(app, host=host or "127.0.0.1", port=port, log_level="warning", timeout_keep_alive=65)
 
 
 if __name__ == "__main__":

@@ -521,4 +521,8 @@ async def asr_test(request: Request, file: UploadFile = File(...)):
         return await run_in_threadpool(_work)
     except (OSError, RuntimeError, ValueError) as e:
         logger.warning("在线试转写失败: %s", e)
-        return {"success": False, "error": str(e)}
+        # 不把异常原文回显给前端（可能含内部路径 / CLI 报错细节），详情只落服务端日志
+        return {
+            "success": False,
+            "error": "转写失败，请确认音频文件可正常播放，或稍后重试（详情见服务端日志）",
+        }

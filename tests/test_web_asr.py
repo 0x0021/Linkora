@@ -217,7 +217,10 @@ def test_asr_test_endpoint_model_error_degrades(tmp_path):
          ):
         res = asyncio.run(models_router.asr_test(_fake_request(), _upload()))
     assert res["success"] is False
-    assert "超时" in res["error"]
+    # 异常原文（含内部 CLI 名称 / 路径等）不得回显给前端，只返回通用失败提示
+    assert "转写失败" in res["error"]
+    assert "tinyasr-cli" not in res["error"]
+    assert "超时" not in res["error"]
 
 
 def test_asr_test_rejects_unsupported_ext():

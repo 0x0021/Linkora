@@ -51,6 +51,12 @@ TOOL_RESULT_DEFAULT_TTL: int = 600  # 默认 10 分钟
 # web 搜索类意图类别：RAG 已接地时应抑制，优先用知识库回答
 WEB_SEARCH_INTENT_CATEGORIES = frozenset({"domain.web_search"})
 
+#: 语义路由每轮最多补充的工具数（top-K，按相似度排序取前 K）。
+#: 中文 embedding 下「工作类」工具的语义文本两两相似度普遍 ≥0.42，门槛（0.42）
+#: 满足不了数量控制：2026-12-31 生产实测一次「精准暴露」命中 41~45 个工具，
+#: smart 路由退化成全量暴露。门槛只是必要条件，排序取 top-K 才是选择依据。
+SEMANTIC_TOOL_TOP_K = 5
+
 
 def rag_grounded_confident(agent: Any) -> bool:
     """RAG 已 confidently 接地：知识库已有高置信答案，无需联网搜索。
@@ -199,13 +205,16 @@ def keyword_match_tool_names(
             matched.add(name)
             continue
 
-    # 3) Phase 2 语义兜底：子串未命中具体工具时，用语义相似度补充相关工具。
+    # 3) Phase 2 语义兜底：用语义相似度补充「最贴近」的几个相关工具。
+    #    只取按相似度排序的 top-K（见 SEMANTIC_TOOL_TOP_K）——原实现把过阈值
+    #    的工具全收，一次能塞回 40+ 个，等于没有路由。
     if query_embedding is not None:
         sem_hits = semantic_tool_matches(agent, query_embedding)
-        for name in sem_hits:
+        ranked = sorted(sem_hits.items(), key=lambda kv: kv[1], reverse=True)
+        for name, sim in ranked[:SEMANTIC_TOOL_TOP_K]:
             if name in all_tool_names:
                 if name not in matched:
-                    logger.debug("[语义路由] 工具 %s 语义命中 sim=%.3f", name, sem_hits[name])
+                    logger.debug("[语义路由] 工具 %s 语义命中 sim=%.3f", name, sim)
                 matched.add(name)
 
     return matched
@@ -512,19 +521,19 @@ def select_tools(
             agent, matched, message_text, skill_activated, skill_tools,
         )
         return _finalize(router.filter_schemas_by_names(sorted(exposed)))
-    # smart 兜底：排除库内检索工具（kb_search/search_doc 已由 RAG 自动注入覆盖，
-    # 暴露反而诱发弱模型"换关键词反复搜"循环）；web_search 保留——它是实时/事实类
-    # 问题的唯一外部事实源，排除它会迫使模型凭训练记忆编造（限流 512/h 兜底成本）。
-    #
-    # 【修复 2026-07-31】当 RAG 自动注入未命中（_last_kb_hit=False）时，保留 kb_search
-    # 作为兜底检索通道。否则系统提示词要求"无相关知识则调 kb_search"，但工具被排除，
-    # 形成死锁 → LLM 退回到先前上下文（如钉盘讨论）给出问非所答的回复。
-    retrieval_tools: set[str] = {"kb_search", "search_doc"}
-    if not getattr(agent, "_last_kb_hit", True):
-        retrieval_tools = {"search_doc"}  # 保留 kb_search 作为兜底
-        logger.debug("[工具路由] RAG 未命中，保留 kb_search 作为兜底检索工具")
+    # smart 兜底：无任何命中时不再回退「全部工具」——那等于没有路由（实测回退
+    # 一次性暴露 48 个 schema，每次请求白烧数 k token）。改为 BASE + 通用兜底
+    # 工具（web_search/get_weather 等），RAG 未命中时保留 kb_search 作检索通道。
+    # 库内检索类（kb_search/search_doc）已由 RAG 自动注入覆盖，默认不暴露，
+    # 避免弱模型"换关键词反复搜"循环；web_search 保留——实时/事实类问题的
+    # 唯一外部事实源，排除它会迫使模型凭训练记忆编造（限流 512/h 兜底成本）。
+    # 【2026-07-31】RAG 自动注入未命中时保留 kb_search 兜底，避免"提示词要求调
+    # kb_search 但工具被排除"的死锁。
     available = set(router.get_available_tool_names())
-    safe_tools = (BASE_TOOL_NAMES | available) - retrieval_tools
+    safe_tools = (BASE_TOOL_NAMES | FALLBACK_TOOL_NAMES) & available
+    if not getattr(agent, "_last_kb_hit", True) and "kb_search" in available:
+        safe_tools.add("kb_search")
+        logger.debug("[工具路由] RAG 未命中，保留 kb_search 作为兜底检索工具")
     if not skill_activated and hasattr(router, 'get_skill_sourced_tools'):
         safe_tools = safe_tools - router.get_skill_sourced_tools()
     blocked_fb = (safe_tools & disabled_tools) if disabled_tools else set()
@@ -535,7 +544,7 @@ def select_tools(
         )
         logger.info("[工具路由] 已停用技能级联屏蔽(兜底) %d 个工具: %s",
                     len(blocked_fb), sorted(blocked_fb))
-    logger.info("[工具路由] 模式=smart，无明确意图关键词，回退基础+意图工具 %d 个（已排除检索类）",
+    logger.info("[工具路由] 模式=smart，无明确意图关键词，回退基础+兜底工具 %d 个（已排除检索类）",
                 len(safe_tools))
     exposed = merge_proactive_action_tools(
         agent, safe_tools, message_text, skill_activated, skill_tools,

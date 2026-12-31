@@ -47,8 +47,16 @@ _MODEL_PRICING: dict[str, dict[str, float]] = {
 }
 
 
+#: token 估算校准系数（2026-12-31 生产实测校准）。
+#: 原公式（中文 1.5 / 其他 0.4 tok/字）对线上模型系统性低估：14:30–17:16 生产样本
+#: 里估算认为 ≤15000 的请求，API 实际 prompt_tokens 达 15177 / 16056 / 17459
+#: （实际/估算 1.01~1.16），预算判定拿估算做上限比较 → 「估算通过、实际超预算」。
+#: 统一乘此系数吸收系统偏差，使 max_input_tokens 的语义贴近真实计费 token。
+TOKEN_ESTIMATE_CALIBRATION = 1.15
+
+
 def estimate_tokens(text: str) -> int:
-    """估算一段文本的 token 数（中文按 1.5 token/字，其他按 0.4 token/字）。
+    """估算一段文本的 token 数（中文按 1.5 token/字，其他按 0.4 token/字，乘校准系数）。
 
     启发式估算，仅用于 chat 主循环做"是否截断 / 是否降级"决策，
     不可用于计费——计费用 LLM 响应里的真实 usage。
@@ -57,7 +65,7 @@ def estimate_tokens(text: str) -> int:
         return 0
     chinese = len(_RE_CHINESE.findall(text))
     other = len(text) - chinese
-    return int(chinese * 1.5 + other * 0.4)
+    return int((chinese * 1.5 + other * 0.4) * TOKEN_ESTIMATE_CALIBRATION)
 
 
 def get_model_price(model_name: str, user_pricing: dict | None = None) -> dict[str, float]:

@@ -241,3 +241,83 @@ def test_post_process_ocr_text_truncates_on_line_boundary():
     # 只保留了很多完整行，没有半截的「字段N：…」被切在中间
     for line in body.split("\n"):
         assert line in raw
+
+
+# ── tool loop 预算护栏（2026-12-31 生产：tool 结果把下一轮顶到 21848）──────
+
+def test_cap_tool_result_content_truncates_result_keeps_json():
+    import json
+
+    from src.llm.prompt_budget import TOOL_RESULT_MAX_CHARS, cap_tool_result_content
+
+    payload = json.dumps(
+        {"success": True, "result": "A" * 20000, "_tool": "web_search"},
+        ensure_ascii=False,
+    )
+    out = cap_tool_result_content(payload, max_chars=2000)
+    assert len(out) <= 2000 + 200
+    parsed = json.loads(out)
+    assert parsed["success"] is True
+    assert parsed["_tool"] == "web_search"
+    assert parsed["result"].endswith(TRUNCATE_MARK)
+    # 未超限不改动
+    small = json.dumps({"success": True, "result": "ok"})
+    assert cap_tool_result_content(small, max_chars=TOOL_RESULT_MAX_CHARS) == small
+
+
+def test_cap_tool_result_content_non_json_falls_back_to_slice():
+    from src.llm.prompt_budget import cap_tool_result_content
+
+    raw = "非 JSON 输出" * 1000
+    out = cap_tool_result_content(raw, max_chars=300)
+    assert len(out) <= 300
+    assert out.endswith(TRUNCATE_MARK)
+
+
+def test_enforce_tool_loop_budget_caps_and_omits_old_results():
+    import json
+
+    from src.llm.prompt_budget import (
+        TOOL_RESULT_OMITTED,
+        enforce_tool_loop_budget,
+    )
+
+    def est(s: str) -> int:
+        return len(s or "") // 4
+
+    big = json.dumps({"success": True, "result": "x" * 40000})
+    messages = [
+        {"role": "system", "content": "sys"},
+        # 上一轮工具调用（assistant tool_calls ↔ tool 成对）
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "t1"}]},
+        {"role": "tool", "tool_call_id": "t1", "content": big},
+        # 最近一轮（必须保留）
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "t2"}]},
+        {"role": "tool", "tool_call_id": "t2", "content": big},
+    ]
+    capped, omitted = enforce_tool_loop_budget(messages, max_tokens=2500, estimate_fn=est)
+    assert capped == 2
+    assert omitted == 1
+    # 最早一轮被占位替换（结构仍在），最近一轮保留截断后的结果
+    assert messages[2]["content"] == TOOL_RESULT_OMITTED
+    assert messages[2]["tool_call_id"] == "t1"
+    parsed = json.loads(messages[4]["content"])
+    assert parsed["result"].endswith(TRUNCATE_MARK)
+
+
+def test_estimate_tokens_calibrated_against_underestimate():
+    """估算校准：原公式对线上模型低估 1~16%，统一乘 1.15 后单调且无低估偏移。"""
+    from src.llm.history import TOKEN_ESTIMATE_CALIBRATION, estimate_tokens
+
+    raw = int(1000 * 1.5)
+    assert estimate_tokens("中" * 1000) == int(raw * TOKEN_ESTIMATE_CALIBRATION)
+    assert TOKEN_ESTIMATE_CALIBRATION >= 1.1
+
+
+def test_system_prompt_size_guard():
+    """system prompt 总量护栏：精简后空配置 full ≤ 9000 估算 token，防规则再膨胀。"""
+    from src.llm.history import estimate_tokens
+    from src.llm.system_prompt import build_system_prompt
+
+    prompt = build_system_prompt(_prompt_agent(), sender_name="张三")
+    assert estimate_tokens(prompt) <= 9000

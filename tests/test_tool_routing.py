@@ -211,3 +211,44 @@ def test_activate_skills_suppresses_web_skill_when_rag_grounded():
     # 下游状态同步：last_matches 清空，避免 select_tools 仍按已激活处理
     assert fake_router._tl.last_matches == []
     assert fake_router._tl.last_match is None
+
+
+def test_semantic_hits_capped_to_top_k(monkeypatch):
+    """语义命中再多也只补 top-K 个（生产实测曾一次命中 41~45 个 → 等于全量暴露）。"""
+    from src.llm import router as router_mod
+
+    names = ["send_message"] + [f"extra_tool_{i}" for i in range(9)]
+    cfg = ToolsConfig(available=names, tool_routing_mode="smart")
+    router = ToolRouter(cfg)
+    for n in names:
+        router.register(_FakeTool(n, []))
+    agent = LLMAgent(config=LlmConfig(), client=None, tool_router=router)
+
+    fake_hits = {n: 0.6 - i * 0.01 for i, n in enumerate(names[1:])}
+    monkeypatch.setattr(router_mod, "semantic_tool_matches", lambda a, v: dict(fake_hits))
+    matched = router_mod.keyword_match_tool_names(
+        agent, "随便问点什么", query_embedding=[0.1] * 4)
+    added = matched - {"send_message"}
+    k = router_mod.SEMANTIC_TOOL_TOP_K
+    assert len(added) == k
+    top = sorted(fake_hits, key=lambda name: fake_hits[name], reverse=True)[:k]
+    assert added == set(top)
+
+
+def test_smart_fallback_does_not_expose_all_tools():
+    """无命中时不再回退全量工具（生产回退一次暴露 48 个 schema）；
+    只给 BASE + FALLBACK 兜底集，未相关的业务工具不再随请求携带。"""
+    names = [
+        "send_message", "web_search", "get_weather", "kb_search",
+        "approval_get_detail", "create_todo", "search_enterprise_behavior",
+    ]
+    cfg = ToolsConfig(available=names, tool_routing_mode="smart")
+    router = ToolRouter(cfg)
+    for n in names:
+        router.register(_FakeTool(n, []))
+    agent = LLMAgent(config=LlmConfig(), client=None, tool_router=router)
+    agent._last_kb_hit = True
+    got = _names(agent._select_tools("嗯"))
+    assert got == {"send_message", "web_search", "get_weather"}
+    assert "approval_get_detail" not in got
+    assert "search_enterprise_behavior" not in got

@@ -10,6 +10,13 @@ from src.models import Message
 
 logger = logging.getLogger(__name__)
 
+#: 低置信注入门槛系数（相对主检索阈值 rag_min_similarity）。
+#: 降阈值重搜（第 1 级）命中分数若仍低于 ``主阈值 × 该系数``，属噪声区：
+#: 2026-12-31 生产实测一次 0.420 命中的是「Windows共享访问教程」，
+#: 却被用来回答 PLM 登录问题，白占 1693 字符还带偏风险。此时不注入正文，
+#: 直接按未命中走第 2 级引导追问；灰区命中仍注入（带降权模板）。
+LOW_CONFIDENCE_INJECT_RATIO = 0.85
+
 
 def apply_rag_empty_fallback(
     agent,
@@ -65,7 +72,10 @@ def apply_rag_empty_fallback(
                 override_min_similarity=fallback_sim,
                 override_max_results=agent._rag_fallback_max_results,
             )
-            if _result.relevant_knowledge:
+            _fb_score = getattr(_result, "best_score", None)
+            _inject_floor = agent._rag_min_similarity * LOW_CONFIDENCE_INJECT_RATIO
+            _hit_reliable = _fb_score is None or _fb_score >= _inject_floor
+            if _result.relevant_knowledge and _hit_reliable:
                 # 降级找到结果：以独立 system 消息注入。
                 # 【2026-12-20 防编造】降级重搜是把阈值从 0.5 降到 0.35 捞来的低置信
                 # 结果，主题常常与当前问题无关（无实义追问 → 捞到不相关教程）。
@@ -100,6 +110,12 @@ def apply_rag_empty_fallback(
                             len(_result.relevant_knowledge))
             else:
                 # 降级无结果 -> 进入第 2 级引导追问。
+                if _result.relevant_knowledge:
+                    logger.info(
+                        "[RAG三级递进] 第1级降阈值重搜命中但分数 %.3f 低于注入门槛 %.3f，"
+                        "视为未命中，进入第2级引导追问",
+                        _fb_score or 0.0, _inject_floor,
+                    )
                 # 不写硬性正则拦截：对话是否完结交给 LLM 结合上下文自行判断
                 # （上下文已暴露发言人，system_prompt 也有收尾指令）。
                 agent._tl.rag_empty_fallback_level = 1

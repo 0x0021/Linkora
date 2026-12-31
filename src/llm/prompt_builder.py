@@ -11,7 +11,8 @@ from src.llm.contact_profile_inject import (
     ContactProfileInjectResult,
     inject_contact_profile,
 )
-from src.llm.history import _RE_CHINESE, estimate_cost as _history_estimate_cost
+from src.llm.history import estimate_cost as _history_estimate_cost
+from src.llm.history import estimate_tokens as _history_estimate_tokens
 from src.llm.memory_inject import (
     PUBLIC_MEMORY_BLOCK_MARK,
     PublicMemoryInjectResult,
@@ -217,11 +218,12 @@ class PromptBuilder:
 
     @functools.lru_cache(maxsize=1024)  # noqa: B019  # instance method + lru_cache 已知风险；PromptBuilder 与 agent 一对一共享，等价于全局缓存
     def estimate_tokens(self, text: str) -> int:
-        if not text:
-            return 0
-        chinese = len(_RE_CHINESE.findall(text))
-        other = len(text) - chinese
-        return int(chinese * 1.5 + other * 0.4)
+        """统一委托 :func:`src.llm.history.estimate_tokens`（含校准系数）。
+
+        估算与预算判定必须同一口径：生产实测原公式低估 1~16%，导致估算认为
+        ≤预算的请求 API 实际超预算。校正在估算单一真源处完成，此处不再重复公式。
+        """
+        return _history_estimate_tokens(text)
 
     def estimate_cost(self, input_tokens: int, output_tokens: int, model_name: str) -> float:
         """委托 history.estimate_cost；用户自定义单价（config.llm.model_pricing）优先。"""

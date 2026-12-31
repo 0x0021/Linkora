@@ -14,6 +14,7 @@ from src.llm.client import LLMResponse
 from src.llm.exceptions import LLMProcessingError, LLMRateLimitExhaustedError
 from src.llm.usage_ledger import purpose_scope
 from src.llm.rag_strict import resolve_strict_mode
+from src.llm.prompt_budget import enforce_tool_loop_budget
 from src.llm.reply import enforce_brevity, gate_reply, strip_internal_artifacts
 from src.llm.reply_helper import ensure_complete_reply
 from src.llm.reply_sanity import ECHO, MEANINGLESS, SELF_REPEAT, classify_reply
@@ -356,6 +357,15 @@ def process_message(
             tool_results, round_self_sent = agent._execute_tool_calls(response.tool_calls, message)
             self_sent_to_current_chat = self_sent_to_current_chat or round_self_sent
             messages.extend(tool_results)
+            # 工具循环里 budget 复核：单条 tool result 截断 + 超预算省略旧结果
+            # （PromptBuilder 的预算只作用于首轮构建，tool 追加后此前无人复核）。
+            _capped, _omitted = enforce_tool_loop_budget(
+                messages, agent._max_input_tokens, agent._estimate_tokens)
+            if _capped or _omitted:
+                logger.info(
+                    "[预算护栏] 工具循环压缩：单条截断 %d 条、旧结果省略 %d 条",
+                    _capped, _omitted,
+                )
             continue
 
         if response.content:

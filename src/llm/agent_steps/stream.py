@@ -45,6 +45,7 @@ def handle_stream_response(
             accumulated,
             incoming_text=getattr(agent, "_last_incoming_text", ""),
             history=history,
+            sender_name=getattr(message, "sender_name", ""),
         )
         return reason or ("" if is_outbound_text(final_text) else MEANINGLESS)
 

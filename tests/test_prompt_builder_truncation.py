@@ -6,7 +6,7 @@
 """
 
 
-from src.llm.prompt_builder import PromptBuilder
+from src.llm.prompt_builder import PromptBuilder, _trim_system_content_preserving_tail
 
 
 class _FakeRag:
@@ -152,3 +152,13 @@ def test_truncation_system_only_overflow_warns(monkeypatch):
         for m in messages
     )
     assert guard_present, "降级砍 system 时 guard 仍必须保留"
+
+
+def test_system_overflow_preserves_tail_anti_echo_contract():
+    """主 system 超预算时保头保尾：尾部反复述契约不得被比例截断切掉。"""
+    tail = "【最终约束】严禁复述输入侧句子，严禁带 [姓名] 等发言人标签。"
+    body = "身份:主人的数字分身。" + ("规则条目与样例。" * 120) + tail
+    trimmed = _trim_system_content_preserving_tail(body, 0.5)
+    assert trimmed.startswith("身份:主人的数字分身。")
+    assert trimmed.endswith(tail)
+    assert len(trimmed) < len(body)

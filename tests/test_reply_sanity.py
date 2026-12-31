@@ -95,6 +95,49 @@ def test_verbatim_user_and_history_echo_detected():
     assert classify_reply("你好", incoming_text="你好") == OK
 
 
+# ── 输入派生复述（2026-12-31 截图事故的根因模型）────────────────────────
+#: 合并了「文字请求 + 图片 OCR」的真实入站消息形态。
+INCIDENT_INCOMING = (
+    "吴佳丽：[消息1] 坤总，需要协助一下\n\n"
+    "[消息2] [图片消息](mediaId=$iwEdAqNwbmcDAQTRAeIF0QJdBrCIk7Eu9I0AYAsEHTPRAGk)\n"
+    '<card title="图片内容">\n'
+    "联系IT老师重新下发AI服务器SQL数据库的权限，影响了使用，需要重启服务清理下\n"
+    "吴佳丽：稍等试下\n"
+    "</card>"
+)
+INCIDENT_ECHOES = [
+    "[吴佳丽] 坤总，需要协助一下",       # 事故原样
+    "【吴佳丽】坤总，需要协助一下",
+    "吴佳丽：坤总，需要协助一下",
+    "坤总，需要协助一下",               # 只抄多段消息的首行
+    "[今天 10:44] 吴佳丽：坤总，需要协助一下",
+    "[消息1] 坤总，需要协助一下",
+    "联系IT老师重新下发AI服务器SQL数据库的权限",  # 抄 OCR 卡片里的一句
+    "[吴佳丽] 坤总，需要协助一下 稍等",  # 抄完加个短尾巴
+]
+INCIDENT_VALID = [
+    "收到，我马上重启一下数据库服务。",
+    "好的，稍等我先看下具体报错日志。",
+    "吴佳丽，这个需要确认一下 SQL 数据库的具体报错。",
+    "你好", "收到", "👍",
+]
+
+
+@pytest.mark.parametrize("reply", INCIDENT_ECHOES)
+def test_input_derived_echo_matrix(reply):
+    """换发言人标签、只抄首行、抄 OCR 片段——统一由输入派生模型判定，不再逐案补正则。"""
+    assert classify_reply(
+        reply, incoming_text=INCIDENT_INCOMING, sender_name="吴佳丽"
+    ) == ECHO, repr(reply)
+
+
+@pytest.mark.parametrize("reply", INCIDENT_VALID)
+def test_authored_reply_not_blocked_by_derived_model(reply):
+    assert classify_reply(
+        reply, incoming_text=INCIDENT_INCOMING, sender_name="吴佳丽"
+    ) == OK, repr(reply)
+
+
 # ── 非流式主链路 ────────────────────────────────────────────────────────
 
 
@@ -169,6 +212,33 @@ def test_nonstream_persistent_degenerate_suppressed(bad):
     assert reply.already_sent is False
 
 
+def test_nonstream_input_derived_echo_retried_then_normal_reply():
+    """事故端到端：带发言人标签的首行复述 → 纠正重试 → 正常答复。"""
+    agent = _make_agent()
+    agent.client = _FakeClient([
+        _resp("[吴佳丽] 坤总，需要协助一下"),
+        _resp("收到，我马上重启一下数据库服务。"),
+    ])
+    msg = _msg(INCIDENT_INCOMING)
+    msg.sender_name = "吴佳丽"
+    reply = agent.process_message(msg, history=[])
+    assert agent.client.calls == 2
+    assert reply.text == "收到，我马上重启一下数据库服务。"
+
+
+def test_nonstream_persistent_input_derived_echo_suppressed():
+    """纠正后仍复述 → 整条抑制，不刷新冷却、不标记已处理。"""
+    agent = _make_agent()
+    bad = "[吴佳丽] 坤总，需要协助一下"
+    agent.client = _FakeClient([_resp(bad), _resp(bad)])
+    msg = _msg(INCIDENT_INCOMING)
+    msg.sender_name = "吴佳丽"
+    reply = agent.process_message(msg, history=[])
+    assert agent.client.calls == 2
+    assert reply.text == ""
+    assert reply.already_sent is False
+
+
 # ── 流式链路 ────────────────────────────────────────────────────────────
 
 
@@ -182,6 +252,21 @@ def _stream_agent():
 
 def _chunk(content, is_done=False):
     return LLMStreamChunk(content=content, tool_calls=[], finish_reason=None, is_done=is_done)
+
+
+def test_stream_input_derived_echo_recalls_placeholder_and_retries():
+    agent = _stream_agent()
+    bad = "[吴佳丽] 坤总，需要协助一下"
+    agent.client = _FakeClient([
+        iter([_chunk(bad), _chunk("", is_done=True)]),
+        _resp("收到，我马上重启一下数据库服务。"),
+    ])
+    msg = _msg(INCIDENT_INCOMING)
+    msg.sender_name = "吴佳丽"
+    reply = agent.process_message(msg, history=[], enable_stream=True)
+    assert agent.client.calls == 2
+    assert reply.text == "收到，我马上重启一下数据库服务。"
+    agent.im_adapter.chat_message_recall.assert_called_once()
 
 
 @pytest.mark.parametrize("bad", [

@@ -28,6 +28,24 @@ if TYPE_CHECKING:
     from src.models import Message
 
 logger = logging.getLogger(__name__)
+
+def _trim_system_content_preserving_tail(system_content: str, ratio: float) -> str:
+    """超预算时的降级截断：保头保尾，只从中间压缩。
+
+    旧实现直接 ``system_content[:len*ratio]`` 把尾部（自称/身份锚定/反泄漏指令）
+    整段切掉——而这些恰是近因位最有效的护栏。改为保留开头身份与尾部约束，
+    从中间删去冗长规则/few-shot；近因契约本身是独立消息，始终不受影响。
+    """
+    if ratio >= 1.0 or not system_content:
+        return system_content
+    keep = max(1, int(len(system_content) * ratio))
+    if keep >= len(system_content) - 1:
+        return system_content
+    head = int(keep * 0.45)
+    tail = keep - head
+    return system_content[:head] + "\n…\n" + system_content[-tail:]
+
+
 # 用户追问/抱怨时文本含大量情绪词，若直接用作 RAG 检索 query 会把
 # 「你为什么没仔细查就瞎编」embedding 后语义完全跑偏，搜不到任何知识。
 # 本模块负责从抱怨文本中提取真实信息需求，或回溯历史消息获取原始问题。
@@ -419,6 +437,8 @@ class PromptBuilder:
 
         # v2 防泄漏护栏：在 user 消息前插入系统级 guard，利用近因效应强化约束。
         # 模型在生成回复前最后看到的 system 级指令就是这条——比埋在上文任何位置都强。
+        # 具体的「反输入复述」契约见 system_prompt._ANTI_ECHO_DIRECTIVE；
+        # 尾部截断改为保头保尾（_trim_system_content_preserving_tail），确保它不被砍掉。
         final_guard = (
             "【最终约束】你接下来的回复仅含对对话者的直接回答——"
             "不展示思考、分析、计划、推理过程，"
@@ -555,13 +575,14 @@ class PromptBuilder:
                     messages.append(contact_standalone_msg)
                 messages.append({"role": "user", "content": incoming})
             if total_tokens > max_input_tokens:
-                # 极端兜底：即便砍光用户消息仍超阈值（主 system 本身极长），才降级比例砍 system
-                # 并告警——正常查询远不到 15000 阈值，几乎不会触发。
+                # 极端兜底：即便砍光用户消息仍超阈值（主 system 本身极长），才降级压缩 system
+                # 并告警——保头保尾，绝不舍弃尾部近因护栏（见 _trim_system_content_preserving_tail）。
                 logger.warning(
-                    "PromptBuilder: 主 system 超出 token 预算(%d>%d)，降级比例截断（罕见）",
+                    "PromptBuilder: 主 system 超出 token 预算(%d>%d)，降级中段压缩（罕见）",
                     total_tokens, max_input_tokens,
                 )
-                system_content = system_content[:int(len(system_content) * (max_input_tokens / total_tokens))]
+                ratio = max_input_tokens / total_tokens
+                system_content = _trim_system_content_preserving_tail(system_content, ratio)
                 messages[0]["content"] = system_content
 
         return messages

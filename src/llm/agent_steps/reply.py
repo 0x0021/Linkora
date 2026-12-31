@@ -29,15 +29,18 @@ from src.utils.request_id import request_id_scope
 logger = logging.getLogger(__name__)
 
 
-#: ── 原样复述防呆（2026-12-15 事故）─────────────────────────────────────
-#: 弱模型面对「图片 + 紧随其后的文字请求」时，可能把上下文里的用户原话直接
-#: 当回复吐回（日志：轮次1 stop，内容=哥提个其他采购申请呗，这是那个二手显示器）。
+#: ── 输入派生复述防呆（2026-12-15 / 12-31 事故）─────────────────────────
+#: 弱模型面对「图片 + 文字」「转发/截图 OCR」时，可能把输入侧的句子换个发言人
+#: 标签（如「[吴佳丽] 坤总，需要协助一下」）或只抄首行当回复吐回。
 #: 这既没完成请求，还会刷新回复冷却，把真正该处理的后续消息吞掉。
-#: 只做逐字相等判定——不靠正则猜「复述」，短寒暄（你好/收到）不拦。
+#: 判定口径统一见 src.llm.reply_sanity.classify_reply（输入派生模型）。
 _ECHO_CORRECTION_NOTE = (
-    "【防复述纠正】你上一条回复只是把对方说过的话原样抄了一遍，没有完成任何请求。"
-    "请重新判断对方要你做什么：需要工具就调用工具，不需要就用自己的话简短答复"
-    "或说明无法办理。禁止原样复述对方原话。"
+    "【防复述纠正】你上一条回复是从输入消息里抄来的（可能换了发言人标签、"
+    "或只抄了其中一行），没有给出任何新答复。"
+    "请重新判断对方要你做什么：需要工具就调用工具，不需要就直接用「我」的口吻"
+    "给出简明答复或说明缺什么信息。"
+    "严禁复述对方原话、截图/OCR 或转发内容里的句子，"
+    "严禁在回复里带 [姓名] / 【姓名】 / 姓名： / [消息N] 这类输入格式。"
 )
 
 #: ── 无实质内容防呆（2026-12-17 王小青事故）────────────────────────────
@@ -311,7 +314,11 @@ def process_message(
         if response.content and not response.tool_calls:
             reply = response.content.strip()
             reason = classify_reply(
-                reply, incoming_text=agent._last_incoming_text, history=history)
+                reply,
+                incoming_text=agent._last_incoming_text,
+                history=history,
+                sender_name=message.sender_name,
+            )
             if reason:
                 if not _handle_degenerate(reply, reason):
                     continue

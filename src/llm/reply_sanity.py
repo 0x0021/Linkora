@@ -1,22 +1,32 @@
-"""LLM 输出「是否人话」的统一判定（输出侧护栏的单一事实来源）。
+"""LLM 输出「是否人话 / 是否派生复述」的统一判定（输出侧护栏的单一事实来源）。
 
-2026-12-04 ~ 12-25 连续多起同类事故，形态各异但本质相同：弱模型把内部上下文
-（历史消息格式行、媒体/卡片 UI 占位符、用户原话、system prompt）或退化空壳
-（单个句点）当回复吐回，随后被当作有效回复发出、还把入站消息标记为已处理。
+2026-12-04 ~ 12-31 连续多起同类事故，形态各异但本质相同：弱模型把输入侧内容
+（历史消息格式行、媒体/卡片 UI 占位符、用户原话、转发/截图里的句子、system
+prompt）或退化空壳（单个句点）当回复吐回，随后被当作有效回复发出、还把入站
+消息标记为已处理。
 
-旧实现在 agent loop、sanitize_reply、工具直发等入口各补一条特判，口径分散、
-依赖剥离顺序、清洗后出口漏网。本模块把「非人话」的识别收口到一处：
+旧实现按事故逐条打补丁：先对 incoming/history 做逐字相等，再为「历史抬头」
+「发言人姓名」「内部决策自述」各加一条正则，口径分散、依赖剥离顺序、清洗后
+出口漏网。2026-12-31 截图事故（合并消息「[消息1] 坤总，需要协助一下 +
+[消息2] 图片OCR」，模型回「[吴佳丽] 坤总，需要协助一下」）暴露了根本缺陷：
+判断对象是「字符串是否完全相等」，而复述的本质是**回复由输入侧文本派生**——
+换个发言人标签、只抄首行、加个引号，逐字相等就全失效。
 
-- :func:`classify_reply`：LLM 生成侧判定，返回原因码供纠正重试 / 整条抑制；
+本模块把「非人话」识别收口到一处，并改用统一模型：
+
+- :func:`classify_reply`：LLM 生成侧判定，返回原因码供纠正重试 / 整条抑制。
+  复述判定 = 归一化后的回复正文是否**包含于 / 高度重合于 / 以大段前缀派生自**
+  任一输入侧片段；不枚举具体句子的正则，只定义「什么是输入脚手架」。
 - :func:`is_outbound_text`：清洗后和工具直发的最后一道闸，只问「还剩不剩人话」。
 
-原则：不靠启发式猜「模型想表达什么」，只做确定性的脚手架剥离与字符实质判定；
-短寒暄（你好/收到/👍/¥100）不误伤。
+原则：不靠启发式猜「模型想表达什么」，只做确定性的脚手架剥离、字符实质判定
+与文本派生判定；短寒暄（你好/收到/👍/¥100）不误伤。
 """
 from __future__ import annotations
 
 import re
-from unicodedata import category
+from difflib import SequenceMatcher
+from unicodedata import category, normalize as unicode_normalize
 
 from src.utils.media_text import strip_media_refs
 
@@ -201,18 +211,118 @@ def is_outbound_text(text: str) -> bool:
     return has_substantive_text(text or "")
 
 
+# ---------------------------------------------------------------------------
+# 输入派生判定（统一复述模型）
+# ---------------------------------------------------------------------------
+#: 一段输入/输出里「不是人话正文」的脚手架格式。只剥格式，不猜语义：
+#:   - 合并消息段号：[消息1] / [消息2]
+#:   - 历史时间头：[今天 09:12] / [昨天 18:01] / [12-30 10:44]
+#:   - 群聊前缀：[群]某某 张三：
+#:   - 图片 OCR 卡片：<card title="图片内容"> ... </card>
+#:   - 不可信数据边界：<<<...>>> / 【历史消息】/ —— 图片识别内容 ——
+#:   - 发言人标签：[吴佳丽] / 【吴佳丽】/ 吴佳丽：
+_SCAFFOLD_LINE = re.compile(
+    r'^\s*(?:'
+    r'(?P<part>\[消息\s*\d+\])'
+    r'|(?P<time>\[(?:今天|昨天|前天|\d{1,2}-\d{1,2})\s+\d{1,2}:\d{2}\])'
+    r'|(?P<group>\[群\][^\n：:]{0,40}(?:\s+[^\n：:]{0,40})?[：:])'
+    r'|(?P<bracket>\[[^\]\[\n]{1,20}\]|【[^【】\n]{1,20}】)'
+    r'|(?P<untrusted><<<[^>\n]*>>>|—{2,}\s*图片识别内容\s*—{2,})'
+    r'|(?P<speaker>[^\s：:\n]{1,20}[：:])'
+    r')\s*'
+)
+_CARD_TAGS = re.compile(r'</?card\b[^>]*>', re.IGNORECASE)
+_UNTRUSTED_TAGS = re.compile(r'<<<[^>\n]*>>>')
+
+#: 触发复述判定的最短归一化正文长度。与既有约定一致：≥8 字才判，短寒暄不拦。
+ECHO_MIN_CHARS = 8
+#: 派生前缀占比：回复前 70% 以上逐字抄自输入侧即判复述（防「抄一句 + 加个尾巴」）。
+ECHO_PREFIX_COVERAGE = 0.70
+#: 全文高度重合阈值（容忍个别字/OCR 差异）。
+ECHO_SIMILARITY = 0.90
+
+
+def _normalize_echo_text(text: str, speakers: set[str] | None = None) -> str:
+    """把一段文本归一化成「纯人话正文」，用于输入派生判定。
+
+    步骤：剥媒体引用/占位符/内部 XML → 逐行剥结构脚手架 → NFKC + 去标点空白。
+    ``speakers`` 用于更保守地剥离裸「姓名：」前缀（对回复侧），避免误剥
+    「注意：」「结论：」这类正文引导词；方括号标签无论是否已知发言人都剥。
+    """
+    s = strip_media_refs(text or "", placeholder="")
+    s = _INTERNAL_XML_TAG.sub("", s)
+    s = _PLACEHOLDER_FRAGMENT.sub("", s)
+    s = _CARD_TAGS.sub("", s)
+    s = _UNTRUSTED_TAGS.sub("", s)
+
+    # 逐行/逐段剥开头脚手架，最多 8 轮（防长串拼接）。
+    for _ in range(8):
+        lines = []
+        changed = False
+        for line in s.splitlines():
+            stripped = line.lstrip()
+            if stripped != line:
+                changed = True
+            m = _SCAFFOLD_LINE.match(stripped)
+            if m:
+                # 裸「xxx：」只在已知发言人时剥，避免误伤正文里的「注意：」「结论：」
+                if m.lastgroup == "speaker" and m.group(0).strip("：: ") not in (speakers or set()):
+                    lines.append(stripped)
+                    continue
+                lines.append(stripped[m.end():])
+                changed = True
+            else:
+                lines.append(stripped)
+        s = "\n".join(lines)
+        if not changed:
+            break
+
+    s = unicode_normalize("NFKC", s).casefold()
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+def _is_input_derived(reply_norm: str, source_norm: str) -> bool:
+    """回复正文是否由输入侧片段派生（包含 / 高重合 / 大段前缀照抄）。"""
+    if len(reply_norm) < ECHO_MIN_CHARS or not source_norm:
+        return False
+    # 1) 整段包含：覆盖逐字相等、带标签回声、只抄多段消息的首行/某一段。
+    if reply_norm in source_norm:
+        return True
+    # 2) 大段前缀照抄：抄了输入侧一句并加了短尾巴，仍属复述。
+    head = reply_norm[:ECHO_MIN_CHARS]
+    pos = 0
+    while True:
+        idx = source_norm.find(head, pos)
+        if idx == -1:
+            break
+        matched = ECHO_MIN_CHARS
+        while (idx + matched < len(source_norm)
+               and matched < len(reply_norm)
+               and source_norm[idx + matched] == reply_norm[matched]):
+            matched += 1
+        if matched / len(reply_norm) >= ECHO_PREFIX_COVERAGE:
+            return True
+        pos = idx + 1
+    # 3) 全文高度重合（容忍个别字差异），限定长度避免大文本 O(n²)。
+    if len(reply_norm) <= 200 and 0.8 <= len(reply_norm) / len(source_norm) <= 1.25:
+        return SequenceMatcher(None, reply_norm, source_norm, autojunk=False).ratio() >= ECHO_SIMILARITY
+    return False
+
+
 def classify_reply(
     reply: str,
     *,
     incoming_text: str = "",
     history: tuple | list = (),
+    sender_name: str = "",
 ) -> str:
     """判定 LLM 回复是否属于「非人话」，返回 :data:`OK` / :data:`MEANINGLESS` / :data:`ECHO`。
 
     Args:
         reply: 模型本轮产生的原始回复。
-        incoming_text: 本轮用户原文，用于逐字复述判定。
-        history: 本轮历史消息列表，用于逐字复述判定（含内部历史格式行回声）。
+        incoming_text: 本轮用户原文（含合并消息与图片 OCR），用于输入派生判定。
+        history: 本轮历史消息列表，用于输入派生判定。
+        sender_name: 本轮对话者姓名，用于保守剥离回复开头的发言人标签。
     """
     text = (reply or "").strip()
     if not text:
@@ -228,11 +338,22 @@ def classify_reply(
     if not has_substantive_text(text):
         return MEANINGLESS
 
-    # 3) 逐字复述本轮或历史里的用户原话（≥8 字才判，短寒暄不拦）。
-    if len(text) >= 8:
-        candidates = [incoming_text]
-        candidates.extend(getattr(h, "content", "") for h in (history or []))
-        if any(isinstance(c, str) and c.strip() == text for c in candidates):
+    # 3) 输入派生（复述）：把本轮原文 + 历史正文归一化后，统一判定回复是否
+    #    包含于 / 高度重合于 / 以大段前缀派生自任一输入片段。
+    #    不再逐案补正则——换发言人标签、只抄首行、抄 OCR 片段均落在此模型内。
+    speakers = {s.strip() for s in (sender_name,) if isinstance(s, str) and s.strip()}
+    speakers.update(
+        (getattr(h, "sender_name", "") or "").strip()
+        for h in (history or [])
+        if (getattr(h, "sender_name", "") or "").strip()
+    )
+    reply_norm = _normalize_echo_text(text, speakers)
+    sources = [incoming_text]
+    sources.extend(getattr(h, "content", "") for h in (history or []))
+    for src in sources:
+        if not isinstance(src, str) or not src:
+            continue
+        if _is_input_derived(reply_norm, _normalize_echo_text(src, speakers)):
             return ECHO
 
     # 4) 内部决策自述：模型把 system prompt 的判定规则写成了正文。

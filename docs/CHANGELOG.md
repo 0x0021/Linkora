@@ -8,13 +8,27 @@
 
 ---
 
-## 未发布
+## v1.1.2 (2026-12-31)
 
 ### Web 管理台接入语音转写
 
-模型状态页多了语音转写（TinyASR）卡片：能否转写一眼可见，ffmpeg、本地程序、模型文件逐项体检，缺东西时直接给出安装命令，还可以上传一段音频现场试转写看效果。系统配置的「轮询高级」里加了语音转写开关、语言和超时设置，保存后钉钉、飞书、企微一起生效。
+上一版分身能听懂语音消息，这一版把语音转写搬进了管理台。
 
-消息记录里语音消息的转写结果现在单独成块展示，没有转写文本的语音会标出「未转写」；仪表盘也多了一枚「语音」状态胶囊，未就绪时点一下就能跳到模型状态页。
+模型状态页多了语音转写（TinyASR）卡片：是否就绪一眼可见，ffmpeg、本地程序、模型文件逐项体检，缺东西时直接给出安装命令，还可以传一段本地音频现场试转写看效果。
+
+![模型状态页的语音转写卡片](https://raw.githubusercontent.com/0x0021/Linkora/main/docs/assets/releases/v1.1.2/models-asr.png)
+
+系统配置的「轮询高级」里加了语音转写开关、识别语言、单步超时和模型路径，保存后钉钉、飞书、企微一起生效。
+
+![设置页的语音转写区块](https://raw.githubusercontent.com/0x0021/Linkora/main/docs/assets/releases/v1.1.2/settings-voice.png)
+
+消息记录里语音消息的转写结果单独成块展示，没有转写文本的语音会标出「未转写」。会话列表预览也顺手修了：不再露出 `[语音消息](mediaId=…)` 原始占位，有转写时直接显示「🎙 转写摘要」。
+
+![消息记录里的语音转写块](https://raw.githubusercontent.com/0x0021/Linkora/main/docs/assets/releases/v1.1.2/messages-voice.png)
+
+仪表盘多了枚「语音」状态胶囊，未就绪时是警告色，点一下跳到模型状态页。
+
+![仪表盘能力状态](https://raw.githubusercontent.com/0x0021/Linkora/main/docs/assets/releases/v1.1.2/dashboard-voice.png)
 
 ## v1.1.1 (2026-12-30)
 

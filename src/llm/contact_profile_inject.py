@@ -20,6 +20,7 @@ from src.contact_profile import (
     normalize_dws_profile,
 )
 from src.exceptions import IMAdapterError
+from src.llm.prompt_budget import PROFILE_MAX_CHARS, cap_text_by_lines
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,8 @@ def inject_contact_profile(
         return system_content, ContactProfileInjectResult(
             injected=False, profile=profile, fetched=fetched, skipped_reason="empty-block",
         )
+    # 动态段配额：单字段已由 _safe_value 限长，这里兜底整块体积。
+    block = cap_text_by_lines(block, PROFILE_MAX_CHARS)
 
     logger.info(
         "[联系人档案] 注入成功: platform=%s fields=%d fetched=%s",

@@ -103,6 +103,61 @@ def _step_remove_fillers(text: str) -> str:
     return _FILLER_WORDS_RE.sub("", text)
 
 
+_IMG_BLOCK_MARK = re.compile(r"^—{2,}\s*图片识别内容(?:结束)?\s*—{2,}$")
+_CARD_OPEN = re.compile(r'^\s*<card\s+title="图片内容"\s*>\s*$')
+_CARD_CLOSE = re.compile(r"^\s*</card>\s*$")
+
+
+def compact_ocr_for_prompt(text: str) -> str:
+    """历史消息投喂视图：只对含 ``<card title="图片内容">`` 的消息做紧凑化。
+
+    与存库/展示层（``compact_ocr_text``）分开：历史消息每轮重放，这里额外
+    剥掉重复的外层「图片识别内容」分隔线、丢掉卡内整行精确命中通用 UI 外壳词
+    的噪声行；``<card>`` 本体保留，单字/纯数字等可能是表单答案的短行不删。
+
+    不用于当前消息（incoming）：其原样文本供复述判定与日志对照。
+    """
+    if not text or '<card title="图片内容"' not in text:
+        return text
+    try:
+        from src.tools.parse_document import _UI_CHROME_TOKENS
+    except (ImportError, AttributeError):
+        _UI_CHROME_TOKENS = frozenset()
+
+    out: list[str] = []
+    in_card = False
+    for raw in text.split("\n"):
+        if _CARD_OPEN.match(raw):
+            in_card = True
+            out.append(raw)
+            continue
+        if in_card and _CARD_CLOSE.match(raw):
+            in_card = False
+            out.append(raw)
+            continue
+        if not in_card:
+            if _IMG_BLOCK_MARK.match(raw.strip()):
+                continue
+            out.append(raw)
+            continue
+        compacted = compact_ocr_text(raw, normalize_layout=False)
+        if not compacted:
+            continue
+        if compacted.strip() in _UI_CHROME_TOKENS:
+            continue
+        out.append(compacted)
+
+    # 删除因剥行造成的连续空行（保留至多 1 个空行分隔段落）
+    cleaned: list[str] = []
+    for line in out:
+        if line.strip() == "" and cleaned and cleaned[-1].strip() == "":
+            continue
+        cleaned.append(line)
+    while cleaned and cleaned[-1].strip() == "":
+        cleaned.pop()
+    return "\n".join(cleaned)
+
+
 def _step_cjk_spacing(text: str) -> str:
     """兼容步骤：中文/英文/数字间补空格（默认关）。"""
     return _CJK_EN_SPACE.sub(r"\1\3 \2\4", text)

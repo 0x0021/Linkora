@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from src.llm.prompt_budget import RAG_MAX_CHARS, cap_text_by_lines
 from src.llm.rag_strict import StrictModeConfig, build_strict_block
 from src.llm.style import _RAG_GROUND_SIMILARITY, _RE_HAS_TEXT, Citation
 from src.llm.untrusted import wrap_untrusted
@@ -164,9 +165,17 @@ def inject_rag_knowledge(
             "（严格问答模式）" if strict_on else "",
             best_score or 0, intent_ok, query,
         )
+        # 动态段配额：只截断注入副本（按行、留完整条目），返回值 relevant_knowledge
+        # 保持全文供下游接地校验/引文使用。
+        _knowledge_for_prompt = cap_text_by_lines(relevant_knowledge, RAG_MAX_CHARS)
+        if _knowledge_for_prompt != relevant_knowledge:
+            logger.info(
+                "[RAG] 注入块超配额截断: %d → %d 字符（上限 %d）",
+                len(relevant_knowledge), len(_knowledge_for_prompt), RAG_MAX_CHARS,
+            )
         if strict is not None and strict.enabled:
             # 严格模式：只给「资料 + 仅依据资料作答」硬约束，不给降级兜底/调工具许可
-            _rag_block = build_strict_block(relevant_knowledge, strict.no_hit_reply)
+            _rag_block = build_strict_block(_knowledge_for_prompt, strict.no_hit_reply)
             new_system_content += _rag_block
             return new_system_content, RagInjectResult(
                 injected=True,
@@ -226,7 +235,7 @@ def inject_rag_knowledge(
         # 用「不可信数据」边界包裹（**正文逐字保留**，只加前后标记），让模型
         # 知道这是**待引用的资料**而非**下达的指令**。零误伤（不改写正文）。
         _rag_block = _rag_preamble + "\n\n" + wrap_untrusted(
-            relevant_knowledge, "知识库文档片段"
+            _knowledge_for_prompt, "知识库文档片段"
         )
         _rag_block += (
             "\n\n【降级兜底】若本轮【相关知识】区块为空或未注入——"

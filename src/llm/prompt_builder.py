@@ -22,6 +22,7 @@ from src.llm.rag_inject import inject_rag_knowledge
 from src.llm.rag_strict import STRICT_BLOCK_MARK, resolve_strict_mode
 from src.llm.timeline import format_time_label, gap_notice, incoming_gap_notice
 from src.llm.untrusted import wrap_untrusted
+from src.ocr_postprocess import compact_ocr_for_prompt
 
 if TYPE_CHECKING:
     from src.llm.agent import LLMAgent
@@ -368,6 +369,9 @@ class PromptBuilder:
 
             content = h.content
             if isinstance(content, str):
+                # 历史 OCR 转投喂视图：剥重复「图片识别内容」分隔线与卡内 UI
+                # 噪声行（每轮重放的卡片都受益），存库/展示不受影响。
+                content = compact_ocr_for_prompt(content)
                 content = agent._truncate_long_message(content)
                 # ★ 多人会话必须标注发言人 + 时间：否则不同的人被合并成一条无署名
                 #   无时间的文本，模型无法判断「谁说了什么」「什么时候说的」

@@ -233,9 +233,22 @@ def post_process_ocr_text(raw_text: str, max_chars: int = 1500) -> str:
     from src.ocr_postprocess import compact_ocr_text
     text = compact_ocr_text(text)
 
-    # 5. 超长截断
+    # 5. 超长截断：按行保留完整行，避免把「标签：值」卡片从中间劈开；
+    # 单行本身超限时才退化为字符切片。
     if len(text) > max_chars:
-        text = text[:max_chars].rstrip() + f"\n…[OCR 内容过长已截断，原文共 {len(text)} 字]"
+        total = len(text)
+        kept_lines: list[str] = []
+        used = 0
+        for line in text.split("\n"):
+            add = len(line) + (1 if kept_lines else 0)
+            if used + add > max_chars:
+                break
+            kept_lines.append(line)
+            used += add
+        kept = "\n".join(kept_lines).rstrip()
+        if not kept:
+            kept = text[:max_chars].rstrip()
+        text = kept + f"\n…[OCR 内容过长已截断，原文共 {total} 字]"
 
     return text
 

@@ -10,6 +10,7 @@ import logging
 import re
 from typing import Any
 
+from src.llm.prompt_budget import FEW_SHOT_MAX_CHARS
 from src.memory.baseline_repo import _SceneFewShotSelector
 
 logger = logging.getLogger(__name__)
@@ -373,12 +374,18 @@ def _normalize_style_prompt(raw: str) -> str:
     return cleaned.strip()
 
 
-def build_system_prompt_core(agent: Any, sender_name: str | None = None) -> str:
+def build_system_prompt_core(
+    agent: Any, sender_name: str | None = None, include_anti_echo: bool = True
+) -> str:
     """组装 system prompt 的「基础身份段」（身份/部门/职位/组织/对话者 +
     规则行 + 禁止补答历史问题护栏）。
 
     设计：所有平台统一注入，仅替换 ``{user_name}`` / ``{platform}`` 占位符；
     飞书平台 markdown 注解放宽（支持表格/代码块），其余平台仅加粗/列表。
+
+    ``include_anti_echo=False`` 供 :func:`build_system_prompt` 使用：完整
+    prompt 末尾会以近因位再注入一次反泄漏契约，避免同一段重复占 token。
+    core 被独立调用（或测试）时默认仍含该契约。
     """
     prompt = agent.config.system_prompt
     prompt = prompt.replace("{user_name}", _sanitize_prompt_field(agent.user_name) or "我")
@@ -630,7 +637,8 @@ def build_system_prompt_core(agent: Any, sender_name: str | None = None) -> str:
         prompt += "\n" + _SELF_REFERENCE_DIRECTIVE_NO_NAME
 
     # v2: 反泄漏指令追加到 system_prompt_core 末尾（近因效应）
-    prompt += "\n" + _ANTI_ECHO_DIRECTIVE
+    if include_anti_echo:
+        prompt += "\n" + _ANTI_ECHO_DIRECTIVE
 
     return prompt
 
@@ -652,7 +660,8 @@ def build_system_prompt(
     基于当前消息场景检索主人历史 (user→assistant) 配对注入，使真实回复更像本人。
     query_embedding 复用 agent 在 prompt_builder 处已算好的向量（零额外 embedding）。
     """
-    prompt = build_system_prompt_core(agent, sender_name)
+    # 反泄漏契约只在 full 末尾注入一次（近因位）；core 路径传 False 避免重复占 token
+    prompt = build_system_prompt_core(agent, sender_name, include_anti_echo=False)
 
     if include_tools:
         prompt += "\n工具约束:仅发给当前会话;禁止发给机器人自己;同轮只调一次。"
@@ -704,11 +713,21 @@ def build_system_prompt(
                 few_shot = getattr(cfg, "few_shot_examples", None) or []
         if few_shot:
             parts = ["\n样例(主人原话风格参考):"]
+            used = 0
+            omitted = False
             for ex in few_shot[:6]:
                 u = (ex.get("user") or "").strip()
                 a = (ex.get("assistant") or "").strip()
-                if u and a:
-                    parts.append(f"- 用户: {u[:120]}\n  主人: {a[:200]}")
+                if not (u and a):
+                    continue
+                item = f"- 用户: {u[:120]}\n  主人: {a[:200]}"
+                if used + len(item) > FEW_SHOT_MAX_CHARS:
+                    omitted = True
+                    break
+                parts.append(item)
+                used += len(item)
+            if omitted:
+                parts.append("…[更多样例已省略]")
             if len(parts) > 1:
                 prompt += "\n" + "\n".join(parts)
 

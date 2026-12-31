@@ -38,25 +38,61 @@ _TOPIC_STOP_WORDS = frozenset({
     "我要", "请问", "一下", "这个", "那个", "处理", "解决", "怎么办", "怎么处",
     "找谁", "谁", "是否", "能不能", "可不可以", "告诉我", "能不能帮",
     "满了", "满", "满了怎么", "这个怎么", "怎么处理", "怎么解决",
+    "找到", "好像", "估计", "没法", "知道", "看看", "确认", "咨询", "了解",
+    "麻烦", "方便", "看一下", "查一下", "试一下", "问问",
 })
 
 _WORD_RE = re.compile(r"^[\w\u4e00-\u9fff]+$")
 _MAX_ANCHORS = 3
 
+# 多消息合并后的查询会带「[消息1]」「[图片消息](mediaId=…)」等脚手架，
+# 直接分词会把「消息」当成主题词；先把这些结构标记清掉再提取锚点。
+_SCAFFOLD_PATTERNS = (
+    re.compile(r"\[消息\d+\]"),
+    re.compile(r"\[今天[^\]]*\]"),
+    re.compile(r"\[图片消息\]\([^)]*\)"),
+    re.compile(r"\[图片识别中[^\]]*\]"),
+)
+
+# 只保留实词里的名词 / 动名词 / 英文术语。人称代词（这边）、人名（王工）、
+# 副词（到期）、语气词等不能代表主题，否则会出现「王工」这种只因为某篇文档
+# 的 FAQ 里出现过、就把无关文档顶到第一位的主题纠偏反效果。
+_TOPIC_POS = frozenset({"n", "nz", "ng", "v", "vn", "eng"})
+
+
+def _strip_scaffolding(query: str) -> str:
+    q = query or ""
+    for pat in _SCAFFOLD_PATTERNS:
+        q = pat.sub(" ", q)
+    return q
+
 
 def _tokenize(query: str) -> list[str]:
-    """jieba 分词后过滤停用词与纯标点，保留真实主题词。"""
+    """分词并过滤停用词、人名/代词等非主题词，只留真实主题词。"""
+    q = _strip_scaffolding(query)
     try:
+        import warnings
+
         import jieba
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import jieba.posseg as pseg
         jieba.setLogLevel(20)
-        tokens = jieba.lcut(query or "")
+        pairs = pseg.lcut(q)
     except (ImportError, OSError) as e:  # pragma: no cover - 分词失败降级为不纠偏
         logger.debug("[topic-anchor] jieba 不可用，跳过主题纠偏: %s", e)
         return []
     out: list[str] = []
-    for raw in tokens:
-        t = raw.strip().lower()
-        if len(t) < 2 or t in _TOPIC_STOP_WORDS or not _WORD_RE.match(t):
+    for pair in pairs:
+        t = str(getattr(pair, "word", pair)).strip().lower()
+        flag = str(getattr(pair, "flag", "x"))
+        if (
+            len(t) < 2
+            or flag not in _TOPIC_POS
+            or t in _TOPIC_STOP_WORDS
+            or not _WORD_RE.match(t)
+        ):
             continue
         out.append(t)
     # 去重且保持原顺序

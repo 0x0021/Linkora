@@ -56,6 +56,22 @@ _APPROVAL_ACTION_PHRASES = frozenset({
     '办理审批', '办理申请', '申请审批', '审批申请',
 })
 
+# 含这些动作/连接字样的短语是在描述「怎么走流程」，不是某个审批流程的名字。
+# 例：「提交后走审批」曾被 _RE_APPROVAL_TOKEN 当成审批名剥掉，句子变成
+# 「，审批通过即生效」。判断前先去掉末尾的 申请/审批 再看词干。
+_APPROVAL_CONNECTOR_CHARS = frozenset('走去提交发起通过办理后先再需得要应须才能就并将已未不')
+
+
+def _is_approval_action_phrase(name: str) -> bool:
+    if name in _APPROVAL_ACTION_PHRASES:
+        return True
+    stem = name
+    for suffix in ('申请', '审批'):
+        if stem.endswith(suffix):
+            stem = stem[:-len(suffix)]
+            break
+    return any(ch in _APPROVAL_CONNECTOR_CHARS for ch in stem)
+
 
 def _norm(s: str) -> str:
     """归一化：去空白，便于跨换行/空格逐字比对。"""
@@ -133,7 +149,7 @@ def strip_ungrounded_facts(reply: str, trusted_text: str) -> tuple[str, list[str
         line = reply[line_start:line_end]
         if not any(sig in line for sig in _APPROVAL_CONTEXT):
             continue
-        if name in _APPROVAL_ACTION_PHRASES:
+        if _is_approval_action_phrase(name):
             continue
         if not _has_token_in(trusted, name):
             ungrounded.append((name, 'inline'))

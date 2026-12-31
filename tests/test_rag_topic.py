@@ -127,6 +127,30 @@ def test_retrieve_relevant_knowledge_dingpan_query_unchanged():
     assert "并发付费会议室" not in knowledge
 
 
+def test_message_scaffold_and_vocative_not_treated_as_topic_anchor():
+    """2026-12-31 VPN 误答 xCore 事故：人名/代词/合并脚手架不得成为主题锚点。"""
+    corpus = CORPUS + [
+        ("xCore版本服务器访问说明", "关键字：王工这个8800的网站为啥进不去了 sw 要密码"),
+        ("公司内网 VPN 远程访问使用指南", "VPN 申请方法：访问钉钉工作台OA审批账号权限申请，填写事由与使用周期"),
+        ("IT权限申请引导话术_RAG文档", "入口：钉钉 → 工作台 → OA审批 → 账号权限申请，系统名称示例 VPN"),
+    ]
+    query = (
+        "[消息1] 王工，我得VPN好像上不去了，估计到期了，能帮我再开一下吗\n\n"
+        "[消息2] 我这边没找到OA流程\n\n"
+        "[消息3] 我没法填工时了"
+    )
+    anchors = extract_topic_anchors(query, corpus)
+    terms = [t for t, _ in anchors]
+    assert "vpn" in terms
+    for noise in ("王工", "这边", "消息", "找到"):
+        assert noise not in terms
+
+    xcore = _hit("xCore版本服务器访问说明", "关键字：王工这个8800的网站为啥进不去了", 0.6376)
+    vpn_guide = _hit("公司内网 VPN 远程访问使用指南", "VPN 申请方法：访问钉钉OA审批账号权限申请", 0.6590)
+    out = reorder_by_topic_anchors([xcore, vpn_guide], anchors)
+    assert out[0]["source"] == "公司内网 VPN 远程访问使用指南"
+
+
 class _FakeConn:
     """只实现主题锚点纠偏所需的最小 SQL 查询契约。"""
 

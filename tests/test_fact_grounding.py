@@ -60,6 +60,14 @@ class TestStripUngroundedFacts:
         assert "得走审批" in cleaned
         assert dropped == []
 
+    def test_流程动作短语提交后走审批不被剥离(self):
+        """「提交后走审批」是流程描述不是审批名，不能剥掉后留下残句。"""
+        reply = "1. 访问钉钉工作台 → OA审批 → 账号权限申请\n2. 提交后走审批，审批通过即生效"
+        cleaned, dropped = strip_ungrounded_facts(reply, TRUSTED_KB)
+        assert "提交后走审批" in cleaned
+        assert "审批通过即生效" in cleaned
+        assert dropped == []
+
     def test_来源里真实存在的邮箱不被误伤(self):
         trusted = TRUSTED_KB + "\n对方邮箱：user@example.com\n"
         reply = "我发邮件到 user@example.com 给你确认。"

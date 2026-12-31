@@ -61,32 +61,84 @@ class DwsAdapterOaApprovalMixin(DwsAdapterBase):
 
     def oa_approval_list_pending(self, start: str, end: str,
                                  query: str | None = None,
-                                 page: int = 1, limit: int = 50) -> list:
-        """查询待我处理的审批。start/end 为 ISO-8601（如 2026-03-10T00:00:00+08:00）。"""
+                                 page: int = 1, limit: int = 20) -> list:
+        """查询待我处理的审批。start/end 为 ISO-8601（如 2026-03-10T00:00:00+08:00）。
+
+        真实返回（v1.0.74 实测）为 ``{"hasMore": bool, "values": [...]}``，
+        本方法统一归一化为 ``values`` 列表（兼容 mock 直接返回 list 的旧形态）。
+        单页 ``--limit`` 服务端硬上限为 20，超过会报 errorCode 400002。
+        """
+        try:
+            eff_limit = max(1, min(int(limit or 20), 20))
+        except (TypeError, ValueError):
+            eff_limit = 20
         args = ["oa", "approval", "list-pending", "--start", start, "--end", end,
-                "--page", str(page), "--limit", str(limit)]
+                "--page", str(page), "--limit", str(eff_limit)]
         if query:
             args += ["--query", query]
         try:
             data = self.run(args, operation="oa_approval_list_pending", force_no_dry_run=True)
             result = self._get_result(data)
-            return result if isinstance(result, list) else []
+            if isinstance(result, list):
+                return result
+            if isinstance(result, dict):
+                values = result.get("values")
+                return values if isinstance(values, list) else []
+            return []
         except Exception as e:
             logger.warning("[DWS] 查询待审批列表失败: %s", e)
             return []
 
     def oa_approval_tasks(self, instance_id: str) -> list:
-        """查询某审批实例下待我审批的任务 ID。失败返回空 list。"""
+        """查询某审批实例下的任务 ID 列表。
+
+        真实返回（v1.0.74 实测）为 ``{"taskIdList": [{"taskId": 123}, ...]}``，
+        只含任务 ID、不含状态/审批人；本方法归一化为 ``[{"taskId": "123"}, ...]``。
+        需要判断任务归属与状态时，请使用 ``oa_approval_detail`` 的 ``tasks``
+        （含 taskStatus / taskResult / userId）。失败返回空 list。
+        """
         try:
             data = self.run(
                 ["oa", "approval", "tasks", "--instance-id", instance_id],
                 operation="oa_approval_tasks", force_no_dry_run=True,
             )
             result = self._get_result(data)
-            return result if isinstance(result, list) else []
+            if isinstance(result, list):
+                return result
+            if isinstance(result, dict):
+                raw_list = result.get("taskIdList")
+                if isinstance(raw_list, list):
+                    out: list[dict] = []
+                    for item in raw_list:
+                        if isinstance(item, dict) and item.get("taskId") not in (None, ""):
+                            out.append({**item, "taskId": str(item["taskId"])})
+                        elif isinstance(item, (str, int)) and str(item).strip():
+                            out.append({"taskId": str(item)})
+                    return out
+            return []
         except Exception as e:
             logger.warning("[DWS] 查询审批任务失败: %s", e)
             return []
+
+    def oa_approval_records(self, instance_id: str) -> dict:
+        """查询审批实例的操作记录（只读）。
+
+        真实返回（v1.0.74 实测）为 ``{"operationRecords": [...],
+        "processInstanceId": ..., "processInstanceTitle": ...}``；
+        其中 ``processInstanceTitle`` 是可读的审批标题（``detail`` 接口的
+        ``processInstanceTitle`` 常常就是实例 ID 本身，是标题的唯一可靠来源）。
+        失败返空 dict（不抛异常）。
+        """
+        try:
+            data = self.run(
+                ["oa", "approval", "records", "--instance-id", instance_id],
+                operation="oa_approval_records", force_no_dry_run=True,
+            )
+            result = self._get_result(data)
+            return result if isinstance(result, dict) else {}
+        except Exception as e:
+            logger.warning("[DWS] 查询审批操作记录失败: %s", e)
+            return {}
 
     def oa_approval_list_initiated(self, process_code: str, start: str, end: str,
                                    cursor: str = "0", limit: int = 20) -> dict:

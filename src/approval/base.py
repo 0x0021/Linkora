@@ -21,6 +21,9 @@ class ApprovalProvider(abc.ABC):
     #: 平台标识（dingtalk / feishu / wecom），写入 TransferResult.platform
     platform: str = ""
 
+    #: 可选：list_transferable_tasks 返回空时的人话原因（供 service 拼进失败文案）
+    no_task_reason: str = ""
+
     @abc.abstractmethod
     def get_detail(self, instance_id: str) -> ApprovalDetail | None:
         """获取审批实例详情（解析后的关键字段）。失败/不存在返回 None。"""

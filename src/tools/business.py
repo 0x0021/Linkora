@@ -50,10 +50,14 @@ class TransferApprovalTool(BaseTool):
     name = "transfer_approval"
     display_name = "转交审批"
     short_description = (
-        "把 OA 审批任务转交给指定同事处理（如原审批人离职/休假），"
+        "把审批任务转交给指定同事处理（如原审批人离职/休假），支持钉钉 OA 与纷享销客；"
         "自动解析审批详情、校验目标人有效性，并返回带时间戳的真实转交结果"
     )
-    description = "将 OA 审批任务转交给指定人员，返回转交状态、目标人确认信息与时间戳"
+    description = (
+        "将审批任务转交给指定人员，返回转交状态、目标人确认信息与时间戳。"
+        "钉钉 OA 传 system=dingtalk（默认）；纷享销客传 system=fxiaoke。"
+        "必须真实调用本工具拿到 status=success 才能对用户说已转交，禁止凭空声称成功"
+    )
     # 场景关键词统一维护在 IntentRegistry 的 domain.approval（单一真源）
     intent_categories = ["domain.approval"]
     # 钉钉 OA 审批专属（通用编排在 src/approval/service.py，其他平台实现 Provider 即可复用）
@@ -80,18 +84,41 @@ class TransferApprovalTool(BaseTool):
                 "type": "string",
                 "description": "转交说明（可选，如：原审批人已离职，转交接手人处理）",
             },
+            "system": {
+                "type": "string",
+                "enum": ["dingtalk", "fxiaoke"],
+                "description": "审批所在系统：dingtalk=钉钉 OA（默认），fxiaoke=纷享销客 CRM。"
+                               "用户提到纷享/纷享销客/CRM 流程时传 fxiaoke",
+            },
         },
         "required": ["target_name"],
     }
 
+    #: 支持的审批系统（与 provider.platform 对应）
+    _SUPPORTED_SYSTEMS = ("dingtalk", "fxiaoke")
+
     def __init__(self, dws: DwsAdapter):
         self.dws = dws
+
+    def _make_provider(self, system: str):
+        """按系统构造 ApprovalProvider（延迟导入避免加载工具模块即拉起 approval 包）。"""
+        if system == "fxiaoke":
+            from src.approval.fxiaoke import FXiaokeApprovalProvider
+            return FXiaokeApprovalProvider()
+        from src.approval.dingtalk import DingTalkApprovalProvider
+        return DingTalkApprovalProvider(self.dws)
+
+    @staticmethod
+    def _parse_system(args: dict) -> str:
+        raw = str(args.get("system") or "dingtalk").strip().lower()
+        return raw if raw in ("dingtalk", "fxiaoke") else "dingtalk"
 
     def execute(self, args: dict) -> str | dict:
         target_name = (args.get("target_name") or "").strip()
         instance_id = (args.get("instance_id") or "").strip()
         approval_title = (args.get("approval_title") or "").strip()
         remark = (args.get("remark") or "").strip()
+        system = self._parse_system(args)
 
         if not target_name:
             return {"error": "target_name 不能为空（需要转交给谁？）"}
@@ -99,11 +126,15 @@ class TransferApprovalTool(BaseTool):
             return {"error": "instance_id 与 approval_title 至少提供一个，"
                              "否则无法定位要转交的审批"}
 
-        # 延迟导入避免工具模块加载即拉起 approval 包
-        from src.approval.dingtalk import DingTalkApprovalProvider
         from src.approval.service import ApprovalTransferService
 
-        service = ApprovalTransferService(DingTalkApprovalProvider(self.dws))
+        try:
+            provider = self._make_provider(system)
+        except (RuntimeError, OSError, ValueError) as e:
+            # 凭据/配置缺失（FxiaokeError 继承 RuntimeError）转明确错误
+            return {"error": f"审批系统 {system} 初始化失败：{e}"}
+
+        service = ApprovalTransferService(provider)
         result = service.transfer(
             target_name=target_name, instance_id=instance_id,
             title_query=approval_title, remark=remark)
@@ -125,10 +156,11 @@ class TransferApprovalTool(BaseTool):
         instance_id = (args.get("instance_id") or "").strip()
         title = (args.get("approval_title") or "").strip()
         remark = (args.get("remark") or "").strip()
+        system = self._parse_system(args)
+        sys_prefix = "纷享销客审批" if system == "fxiaoke" else " OA 审批"
         try:
-            from src.approval.dingtalk import DingTalkApprovalProvider
             from src.approval.service import ApprovalTransferService
-            svc = ApprovalTransferService(DingTalkApprovalProvider(self.dws))
+            svc = ApprovalTransferService(self._make_provider(system))
             inst = instance_id or (svc.provider.find_instance_id(title) if title else "")
             detail = svc.provider.get_detail(inst) if inst else None
             tasks = svc.provider.list_transferable_tasks(inst) if inst else []
@@ -136,15 +168,16 @@ class TransferApprovalTool(BaseTool):
             who = (f"{target.name}（{target.title}）" if (target and target.title)
                    else (target.name if target else target_name))
             if detail is not None and tasks:
-                base = (f"即将把审批「{detail.title or inst}」的 {len(tasks)} 个待处理任务"
+                base = (f"即将把{sys_prefix}「{detail.title or inst}」的 {len(tasks)} 个待处理任务"
                         f"转交给 {who}（唯一匹配）")
             elif detail is not None:
-                base = f"即将把审批「{detail.title or inst}」转交给 {who}（当前无待我处理的任务，执行时将如实反馈）"
+                base = (f"即将把{sys_prefix}「{detail.title or inst}」转交给 {who}"
+                        "（当前无待我处理的任务，执行时将如实反馈）")
             else:
-                base = f"即将把审批（实例 {inst or title or '未知'}）转交给 {who}"
+                base = f"即将把{sys_prefix}（实例 {inst or title or '未知'}）转交给 {who}"
         except Exception as _exc:
             logger.debug("build_confirmation_preview: swallowed exception: %s", _exc)
-            base = f"即将把 OA 审批转交给「{target_name}」"
+            base = f"即将把{sys_prefix}转交给「{target_name}」"
         if remark:
             base += f"；转交说明：{remark}"
         return base + "。请确认后回复「确认」以执行。"

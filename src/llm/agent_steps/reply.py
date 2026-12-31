@@ -165,6 +165,11 @@ def finish_reply(
     clean, _gated = gate_reply(clean, agent.user_name, agent.user_title)
     if _gated:
         logger.info("[B闸门] 非流式回复命中末端闸门，已整句替换为安全模板")
+    from src.llm.approval_guard import guard_approval_claim
+    _guarded = guard_approval_claim(agent, clean)
+    if _guarded != clean:
+        logger.info("[审批防编造] 非流式回复命中防编造兜底，已替换为诚实模板")
+        clean = _guarded
     return make_reply(agent, clean, False, routing_mode, routed_tools)
 
 
@@ -193,6 +198,8 @@ def process_message(
     t_start = time.perf_counter()
     agent._last_action_intents = []
     agent._last_blocked_by_disabled_skill = []
+    from src.llm.approval_guard import reset_turn_state
+    reset_turn_state(agent)
     # 每轮新消息重置 RAG 状态，避免上一轮空 RAG 的激进清洗污染后续非 RAG 回复
     #（如天气工具中的「降水概率 60%」被误当成相关度分数删除）。
     agent._last_kb_query_intent = False

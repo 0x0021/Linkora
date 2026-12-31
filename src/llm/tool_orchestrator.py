@@ -149,6 +149,12 @@ class ToolOrchestrator:
                 "error_class": "" if result.success else "tool_error",
                 "empty": _is_empty_tool_result(result.result) if result.success else False,
             })
+            # 审批转交防编造：只有拿到 status=success 的真实转交结果才允许对外声称已转交
+            if tool_name == "transfer_approval" and result.success:
+                _out = result.result
+                if isinstance(_out, dict) and _out.get("status") == "success":
+                    from src.llm.approval_guard import mark_transfer_success
+                    mark_transfer_success(agent)
 
             # 记录工具调用日志到数据库
             try:

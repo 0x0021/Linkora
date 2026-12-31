@@ -198,3 +198,66 @@ class TestOaApprovalFormSchema:
         adapter.run.side_effect = IMAdapterError("dws exit 1: boom")
         res = adapter.oa_approval_form_schema("PROC-1")
         assert "error" in res
+
+
+class TestOaApprovalRealSchemas:
+    """v1.0.74 实测返回结构：list-pending 是 {hasMore, values}、tasks 是 {taskIdList}。"""
+
+    def test_list_pending_unwraps_values(self):
+        payload = {
+            "errcode": 0,
+            "result": {
+                "hasMore": False,
+                "values": [
+                    {"processInstanceId": "INST-1", "taskId": "111",
+                     "title": "王强的离职交接", "status": "RUNNING"},
+                ],
+            },
+            "success": True,
+        }
+        adapter = _make_adapter(payload)
+        items = adapter.oa_approval_list_pending(
+            "2026-12-01T00:00:00+08:00", "2026-12-31T23:59:59+08:00")
+        assert isinstance(items, list) and len(items) == 1
+        assert items[0]["processInstanceId"] == "INST-1"
+
+    def test_list_pending_clamps_limit_to_20(self):
+        adapter = _make_adapter({"result": {"hasMore": False, "values": []}})
+        adapter.oa_approval_list_pending(
+            "2026-12-01T00:00:00+08:00", "2026-12-31T23:59:59+08:00", limit=100)
+        args = adapter.run.call_args[0][0]
+        idx = args.index("--limit")
+        assert args[idx + 1] == "20"
+
+    def test_tasks_unwraps_task_id_list(self):
+        payload = {
+            "errorCode": 0,
+            "result": {"taskIdList": [{"taskId": 105296715263},
+                                      {"taskId": "106137220652"}]},
+            "success": True,
+        }
+        adapter = _make_adapter(payload)
+        tasks = adapter.oa_approval_tasks("INST-1")
+        assert tasks == [{"taskId": "105296715263"}, {"taskId": "106137220652"}]
+
+    def test_records_returns_dict(self):
+        payload = {
+            "errorCode": 0,
+            "result": {
+                "processInstanceId": "INST-1",
+                "processInstanceTitle": "张三提交的信息系统程序与系统变更申请",
+                "operationRecords": [{"operationResult": "NONE",
+                                      "operationType": "START_PROCESS_INSTANCE"}],
+            },
+            "success": True,
+        }
+        adapter = _make_adapter(payload)
+        rec = adapter.oa_approval_records("INST-1")
+        args = adapter.run.call_args[0][0]
+        assert args[:3] == ["oa", "approval", "records"]
+        assert rec["processInstanceTitle"] == "张三提交的信息系统程序与系统变更申请"
+
+    def test_records_empty_on_error(self):
+        adapter = _make_adapter(None)
+        adapter.run.side_effect = RuntimeError("boom")
+        assert adapter.oa_approval_records("x") == {}

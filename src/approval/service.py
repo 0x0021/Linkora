@@ -119,9 +119,12 @@ class ApprovalTransferService:
                 "请检查对应平台的审批适配器实现")
         task_ids = [t.task_id for t in tasks if t.task_id]
         if not task_ids:
-            raise NoTransferableTaskError(
-                f"审批「{detail.title or inst_id}」当前没有可由我转交的任务"
-                "（可能已审批完成或任务不在我名下）")
+            reason = f"审批「{detail.title or inst_id}」当前没有可由我转交的任务" \
+                     "（可能已审批完成或任务不在我名下）"
+            extra = str(getattr(self.provider, "no_task_reason", "") or "").strip()
+            if extra:
+                reason = f"{reason}：{extra}"
+            raise NoTransferableTaskError(reason)
 
         # 5) 逐个执行转交，收集平台真实回执
         done_ids: list[str] = []

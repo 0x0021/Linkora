@@ -59,6 +59,13 @@ def handle_stream_response(
         # 流式途中已复读：展示层先去重，终态仍会按 SELF_REPEAT 撤回重试
         return dedupe_repeated_sentences(accumulated) if is_self_repetitive(accumulated) else accumulated
 
+    from src.llm.approval_guard import guard_approval_claim
+
+    def _gate_with_approval_guard(reply, user_name, user_title):
+        clean, gated = gate_reply(reply, user_name, user_title)
+        guarded = guard_approval_claim(agent, clean)
+        return guarded, gated or guarded != clean
+
     yield from _helper(
         stream,
         message,
@@ -66,7 +73,7 @@ def handle_stream_response(
         # agent 上的方法是绑定方法（只收 reply / text），适配 helper 的两参契约
         enforce_brevity_fn=lambda _a, text: agent._enforce_brevity(text),
         ensure_complete_fn=lambda text, _c: agent._ensure_complete_reply(text),
-        gate_reply_fn=lambda reply, user_name, user_title: gate_reply(reply, user_name, user_title),
+        gate_reply_fn=_gate_with_approval_guard,
         is_degenerate_fn=_is_degenerate,
         progress_text_fn=_progress_text,
     )

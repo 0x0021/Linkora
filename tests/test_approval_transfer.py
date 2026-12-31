@@ -244,26 +244,36 @@ def test_transfer_provider_resolve_user_non_list_is_explicit():
 # =====================================================================
 
 def _make_dws_for_detail():
+    """真实 dws v1.0.74 detail 结构（formValueVOS / originatorUserid / tasks 状态）。"""
     dws = MagicMock()
+    dws.contact_user_get_self.return_value = {"userId": "uid-self"}
     dws.oa_approval_detail.return_value = {
-        "title": "离职交接-权限回收",
-        "originatorUserId": "uid-zhang",
-        "originatorDisplayName": "张三",
+        # detail 的 processInstanceTitle 常常就是实例 ID 本身
+        "processInstanceTitle": "INST9",
+        "originatorUserid": "uid-zhang",
+        "originatorDeptName": "研发部",
         "status": "RUNNING",
-        "formComponentValues": [
+        "formValueVOS": [
+            {"name": "变更标题", "value": "离职交接-权限回收"},
             {"name": "离职原因", "value": "个人发展"},
             {"name": "工号", "value": "E123"},
         ],
         "tasks": [
-            {"activityName": "部门主管审批", "status": "RUNNING",
-             "userId": "uid-x", "taskId": "T-A"},
-            {"activityName": "HR审批", "status": "COMPLETED",
-             "userId": "uid-hr", "taskId": "T-B"},  # 已完成节点应被过滤
+            {"taskId": 101, "taskResult": "NONE", "taskStatus": "RUNNING",
+             "userId": "uid-self"},
+            {"taskId": 102, "taskResult": "AGREE", "taskStatus": "COMPLETED",
+             "userId": "uid-hr"},  # 已完成节点应被过滤
+            {"taskId": 103, "taskResult": "NONE", "taskStatus": "RUNNING",
+             "userId": "uid-other"},  # 其他审批人的待办
         ],
         "operationRecords": [
             {"remark": ""},
             {"remark": "原审批人已离职，请转交"},
         ],
+    }
+    dws.oa_approval_records.return_value = {
+        "processInstanceTitle": "离职交接-权限回收",
+        "operationRecords": [],
     }
     return dws
 
@@ -273,14 +283,58 @@ def test_dingtalk_parse_detail_extracts_fields():
     prov = DingTalkApprovalProvider(dws)
     detail = prov.get_detail("INST9")
     assert isinstance(detail, ApprovalDetail)
+    # detail.processInstanceTitle 是实例 ID 本身 → 从 records 取可读标题
     assert detail.title == "离职交接-权限回收"
-    assert detail.initiator_name == "张三"
     assert detail.initiator_id == "uid-zhang"
     assert detail.status == "RUNNING"
     assert {"key": "离职原因", "value": "个人发展"} in detail.form_fields
-    # 仅 RUNNING 节点被保留，COMPLETED 被过滤
-    assert [n.task_id for n in detail.current_nodes] == ["T-A"]
+    # 仅进行中节点被保留，COMPLETED 被过滤
+    assert sorted(n.task_id for n in detail.current_nodes) == ["101", "103"]
     assert detail.remark == "原审批人已离职，请转交"
+
+
+def test_dingtalk_parse_detail_title_fallback_to_form():
+    dws = _make_dws_for_detail()
+    dws.oa_approval_records.return_value = {}
+    detail = DingTalkApprovalProvider(dws).get_detail("INST9")
+    assert detail.title == "离职交接-权限回收"   # 表单「变更标题」兜底
+
+
+def test_dingtalk_parse_detail_readable_process_title():
+    dws = _make_dws_for_detail()
+    dws.oa_approval_detail.return_value["processInstanceTitle"] = "某某的报销申请"
+    detail = DingTalkApprovalProvider(dws).get_detail("INST9")
+    assert detail.title == "某某的报销申请"
+    dws.oa_approval_records.assert_not_called()
+
+
+def test_dingtalk_list_transferable_tasks_filters_own_running_only():
+    dws = _make_dws_for_detail()
+    prov = DingTalkApprovalProvider(dws)
+    tasks = prov.list_transferable_tasks("INST9")
+    # 只保留 userId=当前用户 + RUNNING + NONE 的任务
+    assert [t.task_id for t in tasks] == ["101"]
+    assert tasks[0].approver_id == "uid-self"
+
+
+def test_dingtalk_self_identity_nested_org_employee_model():
+    """v1.0.74 get-self 把 userId 嵌在 orgEmployeeModel 里。"""
+    dws = _make_dws_for_detail()
+    dws.contact_user_get_self.return_value = {
+        "isAdmin": True,
+        "orgEmployeeModel": {"userId": "uid-self", "orgUserName": "某某"},
+    }
+    prov = DingTalkApprovalProvider(dws)
+    assert prov._current_user_id() == "uid-self"
+    assert [t.task_id for t in prov.list_transferable_tasks("INST9")] == ["101"]
+
+
+def test_dingtalk_list_transferable_tasks_without_self_identity():
+    dws = _make_dws_for_detail()
+    dws.contact_user_get_self.return_value = {}
+    prov = DingTalkApprovalProvider(dws)
+    assert prov.list_transferable_tasks("INST9") == []
+    assert "身份" in prov.no_task_reason
 
 
 def test_dingtalk_resolve_user_maps_to_target():
@@ -300,20 +354,33 @@ def test_dingtalk_resolve_user_maps_to_target():
 # =====================================================================
 
 def _make_dws_for_tool_success():
+    """真实接口形态：转交前后 detail.tasks 的 userId 发生变化（写后回读复核通过）。"""
     dws = MagicMock()
-    dws.oa_approval_detail.return_value = {
-        "title": "报销审批", "originatorUserId": "uid-z",
-        "status": "RUNNING",
-        "tasks": [{"activityName": "主管审批", "status": "RUNNING",
-                   "taskId": "T1"}],
-    }
+    dws.contact_user_get_self.return_value = {"userId": "uid-self"}
+    state = {"redirected": False}
+
+    def _detail(instance_id):
+        owner = "uid-li" if state["redirected"] else "uid-self"
+        return {
+            "processInstanceTitle": instance_id,
+            "originatorUserid": "uid-z",
+            "status": "RUNNING",
+            "formValueVOS": [{"name": "标题", "value": "报销审批"}],
+            "tasks": [{"taskId": "T1", "taskResult": "NONE",
+                       "taskStatus": "RUNNING", "userId": owner}],
+            "operationRecords": [],
+        }
+
+    def _redirect(**kwargs):
+        state["redirected"] = True
+        return {"success": True}
+
+    dws.oa_approval_detail.side_effect = _detail
+    dws.oa_approval_records.return_value = {"processInstanceTitle": "报销审批"}
     dws.contact_user_search.return_value = [
         {"userId": "uid-li", "name": "李四", "title": "财务"},
     ]
-    dws.oa_approval_tasks.return_value = [
-        {"taskId": "T1", "status": "RUNNING"},
-    ]
-    dws.oa_approval_redirect_task.return_value = {"success": True}
+    dws.oa_approval_redirect_task.side_effect = _redirect
     return dws
 
 
@@ -352,6 +419,7 @@ def test_tool_execute_success():
 
 def test_tool_execute_failure_propagates_error():
     dws = _make_dws_for_tool_success()
+    dws.oa_approval_redirect_task.side_effect = None
     dws.oa_approval_redirect_task.return_value = {
         "success": False, "error": "目标人无接手权限"}
     tool = TransferApprovalTool(dws)
@@ -359,6 +427,27 @@ def test_tool_execute_failure_propagates_error():
     assert out.get("success") is False
     assert out.get("error")  # 失败原因回传给 LLM/发起人
     assert "无接手权限" in out["error"]
+
+
+def test_tool_execute_verify_fails_when_task_still_mine():
+    """接口返回 success 但回读任务仍归当前用户 → 不能报成功。"""
+    dws = _make_dws_for_tool_success()
+    dws.oa_approval_redirect_task.side_effect = None
+    dws.oa_approval_redirect_task.return_value = {"success": True}
+    tool = TransferApprovalTool(dws)
+    out = tool.execute({"target_name": "李四", "instance_id": "INST1"})
+    assert out.get("success") is False
+    assert "回读复核" in out.get("error", "")
+
+
+def test_tool_execute_dry_run_is_not_success():
+    dws = _make_dws_for_tool_success()
+    dws.oa_approval_redirect_task.side_effect = None
+    dws.oa_approval_redirect_task.return_value = {"dry_run": True, "executed": False}
+    out = TransferApprovalTool(dws).execute(
+        {"target_name": "李四", "instance_id": "INST1"})
+    assert out.get("success") is False
+    assert "未真实执行" in out.get("error", "")
 
 
 def test_tool_preview_faithful():

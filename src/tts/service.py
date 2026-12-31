@@ -32,6 +32,8 @@ from src.tts.sherpa_engine import (
     TtsSynthesisError,
     TtsUnavailableError,
     check_environment,
+    engine_kind,
+    engine_reads_english,
     synthesize_to_wav,
 )
 from src.tts.text import clean_text_for_tts, split_text_for_tts
@@ -107,7 +109,7 @@ def should_use_voice(message: Any, cfg: Any, adapter_type: str) -> bool:
         return False
     if mode in ("always", "both"):
         return True
-    return getattr(message, "msg_type", "") == "voice"
+    return str(getattr(message, "msg_type", "") or "").lower() in ("voice", "audio")
 
 
 def _extract_task_id(resp: Any) -> str:
@@ -155,7 +157,9 @@ def send_voice_reply(
     timeout = float(_cfg_get(cfg, "voice_tts_timeout_seconds", 60) or 60)
 
     # 1) 清洗与切段：清洗后为空 → 不走语音（调用方发文字）
-    cleaned = clean_text_for_tts(text or "")
+    # 双语模型（MeloTTS）保留英文原样自然拼读；纯中文词表（Matcha）才按字母中文化读
+    spell_english = not engine_reads_english(model_dir or None, vocoder_path)
+    cleaned = clean_text_for_tts(text or "", spell_english=spell_english)
     if not cleaned:
         raise VoiceReplyError("clean", "清洗后无可朗读内容")
     segments = split_text_for_tts(cleaned, max_chars)
@@ -178,8 +182,9 @@ def send_voice_reply(
 
     with _conversation_lock(platform_id, chat_id):
         logger.info(
-            "[TTS] 开始语音回复: %s 原文=%d字 清洗后=%d字 段数=%d 模式=%s",
-            log_ctx, len(text or ""), len(cleaned), len(segments), _mode(cfg),
+            "[TTS] 开始语音回复: %s 引擎=%s 原文=%d字 清洗后=%d字 段数=%d 模式=%s",
+            log_ctx, engine_kind(model_dir or None, vocoder_path),
+            len(text or ""), len(cleaned), len(segments), _mode(cfg),
         )
         with tempfile.TemporaryDirectory(prefix="linkora-tts-") as tmpdir:
             for idx, seg in enumerate(segments, 1):

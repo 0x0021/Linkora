@@ -107,3 +107,26 @@ def test_split_invalid_limit_falls_back_to_default():
     segments = split_text_for_tts(text, 0)
     assert all(len(s) <= 250 for s in segments)
     assert "".join(segments) == text
+
+
+def test_spell_english_false_keeps_english_for_bilingual_engine():
+    out = clean_text_for_tts("请打开 VPN 后访问 Linkora", spell_english=False)
+    assert "VPN" in out and "Linkora" in out
+    assert "维批恩" not in out
+
+
+def test_parentheses_become_pause_and_duplicate_commas_collapsed():
+    out = clean_text_for_tts("知识库里没有（只有通用指引）。")
+    assert "（" not in out and "）" not in out
+    assert "，" in out
+    assert "，。" not in out and "，，" not in out
+
+
+def test_split_adds_sentence_end_for_unpunctuated_lines():
+    segs = split_text_for_tts("打印机在东侧\n报修电话 1234\n先重启再试")
+    assert segs == ["打印机在东侧。报修电话 1234。先重启再试。"]
+
+
+def test_split_keeps_line_ending_colon():
+    segs = split_text_for_tts("清单如下：\n第一项。\n第二项。")
+    assert segs == ["清单如下：第一项。第二项。"]

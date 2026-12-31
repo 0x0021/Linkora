@@ -2,12 +2,17 @@
 
 清洗目标：TTS 只该念「人话」——Markdown 符号、链接、代码块、表格、emoji
 一律剥掉；代码块 / 表格替换成一句口语化提示（原内容仍随文字消息发出，语音里
-不逐字符念）。数字保持原样（Matcha 的 rule_fsts 负责数字 / 日期 / 金额读法）；
-英文与缩写统一按字母音中文化逐个读出（API → 诶批爱），因为模型词表为纯中文，
-原样英文会被 OOV 跳过导致漏词。
+不逐字符念）。括号改成逗号停顿（模型词表不含括号会被跳过，顿挫全丢）；
+连续标点压成一个，句尾保证有句读。数字保持原样（模型 rule_fsts 负责数字 /
+日期 / 金额读法）。
+
+英文由 ``spell_english`` 控制：MeloTTS 等双语模型直接保留英文原样（自然拼读）；
+Matcha zh-baker 纯中文词表会把英文当 OOV 跳过，因此按字母音中文化逐个读出
+（API → 诶批爱）。
 
 切段目标：每段不超过 ``max_chars`` 个字符（默认 250，约 60 秒语音），
 优先在句末标点断开，其次逗号，再退化为硬切；段间顺序与原文一致。
+无标点的行（典型是列表项）结尾补句号，避免多行粘连成一句念。
 """
 from __future__ import annotations
 
@@ -56,6 +61,8 @@ _MULTI_NEWLINE_RE = re.compile(r"\n{2,}")
 # 句末切分：保留标点
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])")
 _CLAUSE_SPLIT_RE = re.compile(r"(?<=[，,、：:])")
+# 行尾已有这些标点就不再补句号（分号/冒号表示后面还有内容，也不能补）
+_LINE_END_PUNCT = set("。！？!?；;：:，,、…～~.…")
 
 CODE_HINT = "代码我发文字给你。"
 TABLE_HINT = "表格内容我发文字给你。"
@@ -82,8 +89,13 @@ def _strip_markdown_table(text: str) -> tuple[str, bool]:
     return "\n".join(out), hit
 
 
-def clean_text_for_tts(text: str) -> str:
+def clean_text_for_tts(text: str, *, spell_english: bool = True) -> str:
     """清洗 Markdown / 链接 / 代码块 / 表格 / emoji，返回可朗读的纯文本。
+
+    Args:
+        text: LLM 回复原文。
+        spell_english: True（Matcha 纯中文词表）把英文按字母音中文化读出；
+            False（MeloTTS 双语模型）保留英文原样，交给模型自然拼读。
 
     清洗后为空串表示「没有可朗读内容」（例如回复全是代码块 / 只有表情），
     调用方应跳过语音、只发文字。
@@ -123,11 +135,16 @@ def clean_text_for_tts(text: str) -> str:
         cleaned_lines.append(line)
     s = "\n".join(cleaned_lines)
 
-    # 4.5) 英文单词 / 缩写按字母读（模型词表不含英文，原样会被 OOV 跳过）
-    s = _ENGLISH_WORD_RE.sub(
-        lambda m: "".join(LETTER_READINGS.get(ch, "") for ch in m.group(0).upper()),
-        s,
-    )
+    # 4.5) 括号读不出停顿：改成逗号，语气更连贯
+    s = re.sub(r"[（(]\s*", "，", s)
+    s = re.sub(r"\s*[）)]", "，", s)
+
+    # 4.6) 英文单词 / 缩写：Matcha 纯中文词表按字母读（原样会 OOV 跳过）
+    if spell_english:
+        s = _ENGLISH_WORD_RE.sub(
+            lambda m: "".join(LETTER_READINGS.get(ch, "") for ch in m.group(0).upper()),
+            s,
+        )
 
     # 5) 强调 / 删除线 / 残留下划线
     s = _EMPHASIS_RE.sub("", s)
@@ -145,6 +162,11 @@ def clean_text_for_tts(text: str) -> str:
     s = _MULTI_SPACE_RE.sub(" ", s)
     s = "\n".join(ln.strip() for ln in s.split("\n"))
     s = _MULTI_NEWLINE_RE.sub("\n", s).strip()
+
+    # 8.5) 标点收尾：连续逗号压成一个；逗号紧挨句末标点时丢掉逗号
+    s = re.sub(r"[，,]{2,}", "，", s)
+    s = re.sub(r"[，,、]+(?=[。！？!?；;…])", "", s)
+    s = re.sub(r"[，,]\s*\n", "\n", s)
 
     # 9) 正文里已无任何可读字符（例如回复全是代码块 / 表格 / 表情）→ 返回空串，
     #    调用方据此跳过语音只发文字；提示语只在正文仍有内容时追加，避免「只剩
@@ -196,6 +218,8 @@ def split_text_for_tts(text: str, max_chars: int = 250) -> list[str]:
     """把清洗后的文本切成每段 ≤ ``max_chars`` 的朗读段，顺序不变。
 
     空文本返回 ``[]``；``max_chars`` 非法（≤0）时回落 250。
+    行尾没有句读时补一个句号，避免列表项（「打印机在东侧」「报修电话 1234」）
+    合成时被粘成一句念。
     """
     if not text or not text.strip():
         return []
@@ -206,6 +230,9 @@ def split_text_for_tts(text: str, max_chars: int = 250) -> list[str]:
         para = para.strip()
         if not para:
             continue
+        # 行尾补句读：闭合引号/括号开头也算缺标点（「他说“好”」→「他说“好”。」）
+        if para[-1] not in _LINE_END_PUNCT:
+            para += "。"
         for sent in _SENTENCE_SPLIT_RE.split(para):
             sent = sent.strip()
             if sent:

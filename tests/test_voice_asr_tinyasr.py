@@ -200,3 +200,34 @@ def test_transcribe_voice_file_timeout_normalized(tmp_path: Path):
          patch("src.asr.tinyasr.subprocess.run", side_effect=subprocess.TimeoutExpired("ffmpeg", 1)):
         with pytest.raises(RuntimeError, match="超时"):
             tinyasr.transcribe_voice_file(audio, model_dir=model_dir, timeout=1)
+
+
+def test_audio_msg_type_maps_to_voice_and_uses_inline_transcript():
+    """钉钉真实语音消息 msgType=audio + content 自带识别文字：归类 voice、跳过本地 ASR。"""
+    raw = _make_voice_raw()
+    raw["msgType"] = "audio"
+    raw["content"] = (
+        "帮我查一下北京打印机，17楼的怎么安装？\n"
+        "[语音消息](mediaId=@lR_PKHCS) 注意：如需下载使用dws chat message download-media命令下载"
+    )
+    p = _VoicePoller()
+    with patch.object(p, "_download_received_file", return_value=("/tmp/voice.amr", "voice.amr")), \
+         patch("src.asr.tinyasr.transcribe_voice_file") as tr:
+        msg = p._raw_to_message(raw, "cid1", "single", "会话")
+    assert msg.msg_type == "voice"
+    tr.assert_not_called()
+    assert msg.voice_asr_failed is False
+    assert "帮我查一下北京打印机" in msg.content
+
+
+def test_inline_transcript_keeps_message_usable_when_download_fails():
+    raw = _make_voice_raw()
+    raw["msgType"] = "audio"
+    raw["content"] = "明天海淀天气怎么样？\n[语音消息](mediaId=@lR_PJxZ)"
+    p = _VoicePoller()
+    with patch.object(p, "_download_received_file", return_value=("", "")), \
+         patch("src.asr.tinyasr.transcribe_voice_file") as tr:
+        msg = p._raw_to_message(raw, "cid1", "single", "会话")
+    tr.assert_not_called()
+    assert msg.msg_type == "voice"
+    assert msg.voice_asr_failed is False

@@ -1,8 +1,14 @@
 """音频转码与时长探测：wav → ogg(Opus 单声道) → ffprobe 读取真实时长。
 
-钉钉语音消息模板 ``sampleAudio`` 支持 ogg / amr；这里统一输出 Ogg Opus
-（单声道、16 kHz、32 kbps，体积小且钉钉可播放）。ffmpeg / ffprobe 缺失时
-抛 ``AudioToolMissingError``，由上层降级为文字回复并给出明确日志。
+输出 Ogg Opus（24 kHz、48 kbps、audio 模式）：
+
+- 模型原生 22.05 / 44.1 kHz 输出，压低到 16 kHz 会把高频空气感削掉、发闷，
+  接收方拿到的是音频文件（不受语音气泡时长/码率限制），保留 24 kHz / 48 kbps；
+- ``-application voip`` 会启用语音通话降噪/压缩参数、听感发干，改为 ``audio``；
+- 统一过 ``highpass=70`` 去低频轰隆 + ``loudnorm`` 把响度拉到 -16 LUFS，
+  修复模型原始输出偏小声、忽大忽小的问题。
+
+ffmpeg / ffprobe 缺失时抛 ``AudioToolMissingError``，由上层降级为文字回复。
 """
 from __future__ import annotations
 
@@ -14,9 +20,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# 钉钉语音消息建议 16 kHz 单声道（Opus 内部固定 48 kHz 编码，容器声明不影响播放）
-DEFAULT_OUTPUT_SAMPLE_RATE = 16000
-DEFAULT_OPUS_BITRATE = "32k"
+DEFAULT_OUTPUT_SAMPLE_RATE = 24000
+DEFAULT_OPUS_BITRATE = "48k"
+# 响度规整链：切 70Hz 以下低频 + EBU R128 响度拉到 -16 LUFS / 峰值 -1.5 dBTP
+DEFAULT_AUDIO_FILTER = "highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11"
 DEFAULT_CONVERT_TIMEOUT = 60.0
 
 
@@ -46,9 +53,10 @@ def wav_to_ogg_opus(
     *,
     sample_rate: int = DEFAULT_OUTPUT_SAMPLE_RATE,
     bitrate: str = DEFAULT_OPUS_BITRATE,
+    audio_filter: str = DEFAULT_AUDIO_FILTER,
     timeout: float = DEFAULT_CONVERT_TIMEOUT,
 ) -> str:
-    """用 ffmpeg 把 wav 转成 Ogg Opus 单声道，返回输出路径。
+    """用 ffmpeg 把 wav 转成 Ogg Opus 单声道（默认 24 kHz / 48 kbps + 响度规整）。
 
     Raises:
         AudioToolMissingError: 未安装 ffmpeg。
@@ -67,10 +75,15 @@ def wav_to_ogg_opus(
     cmd = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-i", str(src),
-        "-vn", "-ac", "1", "-ar", str(int(sample_rate > 0 and sample_rate or DEFAULT_OUTPUT_SAMPLE_RATE)),
-        "-c:a", "libopus", "-b:a", bitrate, "-application", "voip",
-        "-f", "ogg", str(dst),
+        "-vn", "-ac", "1",
+        "-ar", str(int(sample_rate > 0 and sample_rate or DEFAULT_OUTPUT_SAMPLE_RATE)),
     ]
+    if audio_filter:
+        cmd.extend(["-af", audio_filter])
+    cmd.extend([
+        "-c:a", "libopus", "-b:a", bitrate, "-application", "audio",
+        "-f", "ogg", str(dst),
+    ])
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as e:

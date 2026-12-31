@@ -183,7 +183,8 @@ class ReplyGuardMixin(EngineMixinBase):
         reply_title, filtered = extract_card_title(filtered, message.chat_name or "回复")
 
         filtered = filtered.replace('\r\n', '\n').replace('\r', '\n')
-        filtered = re.sub(r'\n+', '\n', filtered)
+        # 保留段落间空行（钉钉 markdown 靠空行分段；压成单换行会被钉钉折成空格粘成一段）
+        filtered = re.sub(r'\n{3,}', '\n\n', filtered)
         filtered = ''.join(c for c in filtered if ord(c) >= 32 or c == '\n')
         return reply_title, filtered
     def _mark_read_delay_seconds(self) -> int:

@@ -38,7 +38,10 @@ from typing import Any
 
 from src.dws_adapter.core import DwsError
 from src.im_adapter.errors import IMAdapterError
-from src.im_adapter.markdown_fix import normalize_markdown_for_platform
+from src.im_adapter.markdown_fix import (
+    convert_card_markup,
+    format_markdown_for_dingtalk,
+)
 from src.im_adapter.message_format import classify_message_format
 
 logger = logging.getLogger(__name__)
@@ -711,6 +714,20 @@ class DwsAdapterChatMixin(DwsAdapterBase):
             "failures": result.get("failures") or [],
         }
 
+    def _format_text_for_dingtalk(self, text: str, *, allow_normalize: bool = True) -> str:
+        """钉钉出站文本整形：卡片标记转 markdown；markdown 再做表格/分段/空行处理。
+
+        ``allow_normalize=False``（显式 msg_type=text）只转卡片标记，尊重调用方
+        「按纯文本原样发」的覆盖语义。
+        """
+        if not text:
+            return text
+        text = convert_card_markup(text)
+        if (allow_normalize and not self.supports_markdown_tables
+                and classify_message_format(text) == "markdown"):
+            text = format_markdown_for_dingtalk(text)
+        return text
+
     def chat_message_send(self, *, group: str | None = None,
                           user: str | None = None,
                           open_dingtalk_id: str | None = None,
@@ -783,24 +800,21 @@ class DwsAdapterChatMixin(DwsAdapterBase):
             else:
                 raise ValueError("msg_type=image 需要 media_id 或 file_path")
             if text:
-                if classify_message_format(text) == "markdown" and not self.supports_markdown_tables:
-                    text = normalize_markdown_for_platform(text, supports_tables=False)
+                text = self._format_text_for_dingtalk(text)
                 args.extend(["--text", text])
         elif mt in ("file", "audio", "video"):
             if not file_path:
                 raise ValueError(f"msg_type={mt} 需要 file_path（本地文件路径）")
             args.extend(["--msg-type", mt, "--file", file_path])
             if text:
-                if classify_message_format(text) == "markdown" and not self.supports_markdown_tables:
-                    text = normalize_markdown_for_platform(text, supports_tables=False)
+                text = self._format_text_for_dingtalk(text)
                 args.extend(["--text", text])
         else:  # text / markdown / auto
-            fmt = mt if mt in ("text", "markdown") else classify_message_format(text)
             if not text and not media_id:
                 raise ValueError("text 消息需要 text 内容")
-            # 仅 markdown 格式按平台能力做表格归一化；text 保持原样
-            if fmt == "markdown" and not self.supports_markdown_tables:
-                text = normalize_markdown_for_platform(text, supports_tables=False)
+            # 卡片标记先转换（它会影响 text/markdown 判定）；显式 text 不做表格/分段整形
+            text = self._format_text_for_dingtalk(text, allow_normalize=(mt != "text"))
+            fmt = mt if mt in ("text", "markdown") else classify_message_format(text)
             args.extend(["--text", text])
             logger.debug("[DWS] 发送格式判定: %s (requested=%r)", fmt, msg_type)
 
@@ -854,9 +868,8 @@ class DwsAdapterChatMixin(DwsAdapterBase):
                 "--conversation-id", conversation_id,
                 "--message-id", message_id]
         if text:
-            # 钉钉不渲染 markdown 表格：仅 markdown 格式发送前转换（流式更新同理）
-            if classify_message_format(text) == "markdown" and not self.supports_markdown_tables:
-                text = normalize_markdown_for_platform(text, supports_tables=False)
+            # 钉钉不渲染 markdown 表格 / 会折叠单换行：整形后发送（流式更新同理）
+            text = self._format_text_for_dingtalk(text)
             args.extend(["--text", text])
         if title:
             args.extend(["--title", title])
@@ -886,6 +899,7 @@ class DwsAdapterChatMixin(DwsAdapterBase):
         content = text or title
         if not content and not media_id and not file_path:
             raise ValueError("chat_thread_reply 需提供 text/title（或富媒体参数）")
+        content = self._format_text_for_dingtalk(content)
 
         args = ["chat", "thread", "reply",
                 "--conversation-id", thread_id,
@@ -1051,10 +1065,8 @@ class DwsAdapterChatMixin(DwsAdapterBase):
             )
         if use_native_reply and ref_msg_id and ref_sender and conversation_id:
             try:
-                # 原生引用回复同样按格式归一化 markdown（与 fallback 的 send 一致）
-                _reply_text = text
-                if classify_message_format(text) == "markdown" and not self.supports_markdown_tables:
-                    _reply_text = normalize_markdown_for_platform(text, supports_tables=False)
+                # 原生引用回复同样按格式整形 markdown（与 fallback 的 send 一致）
+                _reply_text = self._format_text_for_dingtalk(text)
                 args = [
                     "chat", "message", "reply",
                     "--conversation-id", conversation_id,

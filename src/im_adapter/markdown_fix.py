@@ -272,3 +272,84 @@ def normalize_markdown_for_platform(text: str, *, supports_tables: bool) -> str:
     if supports_tables:
         return text
     return convert_markdown_tables(text)
+
+
+# ------------------------------------------------------------------ 钉钉出站排版
+# Linkora 内部（Web 对话框）用 <card title="X">…</card> 渲染卡片，钉钉/企微不认这个
+# 标签，原样发出要么变成一串标签文本、要么让 markdown 解析整体退化。
+_CARD_BLOCK_RE = re.compile(
+    r'<card\s+title="([^"]*)"[^>]*>(.*?)(?:</card>|(?=<card\b)|\Z)',
+    re.DOTALL | re.IGNORECASE,
+)
+_CARD_TAG_RE = re.compile(r'</?card\b[^>]*>', re.IGNORECASE)
+
+
+def convert_card_markup(text: str) -> str:
+    """把内部卡片标记转成各 IM 都能渲染的 markdown（标题加粗段 + 正文）。
+
+    兼容未闭合的 ``<card ...>``（模型偶尔输出被截断），残留孤立标签直接剥掉。
+    """
+    if not text or "<card" not in text.lower():
+        return text
+
+    def _repl(m: re.Match[str]) -> str:
+        title = (m.group(1) or "").strip()
+        body = (m.group(2) or "").strip()
+        parts = [f"**{title}**"] if title else []
+        if body:
+            parts.append(body)
+        return "\n\n" + "\n\n".join(parts) + "\n\n"
+
+    out = _CARD_BLOCK_RE.sub(_repl, text)
+    out = _CARD_TAG_RE.sub("", out)
+    return out
+
+
+def ensure_dingtalk_paragraphs(text: str) -> str:
+    """在相邻非空行之间补空行（代码块内原样），避免钉钉把单换行折成空格。
+
+    钉钉 markdown 渲染时单换行会折叠成空格，LLM 常见的「列表项各占一行」会被
+    粘成一大段；空行分隔后每行独立成段。多余的连续空行压成一个空行。
+    """
+    if not text or "\n" not in text:
+        return text
+    out: list[str] = []
+    in_code = False
+    for raw in text.split("\n"):
+        line = raw.rstrip()
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            if not in_code and out and out[-1].strip():
+                out.append("")  # 代码块结束后与后文空一行
+            out.append(line)
+            continue
+        if in_code:
+            out.append(line)
+            continue
+        if not line.strip():
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        if out and out[-1].strip():
+            out.append("")
+        out.append(line)
+    while out and not out[0].strip():
+        out.pop(0)
+    while out and not out[-1].strip():
+        out.pop()
+    return "\n".join(out)
+
+
+def format_markdown_for_dingtalk(text: str) -> str:
+    """钉钉出站文本统一整形（发送前唯一出口）。
+
+    1. ``<card title="X">…</card>`` → ``**X**`` 标题段 + 正文；
+    2. GFM 表格 → 等宽网格 / bullet 列表（钉钉不渲染表格）；
+    3. 相邻非空行之间补空行（防钉钉折叠单换行粘成一段）。
+    """
+    if not text or not text.strip():
+        return text
+    out = convert_card_markup(text)
+    out = convert_markdown_tables(out)
+    out = ensure_dingtalk_paragraphs(out)
+    return out

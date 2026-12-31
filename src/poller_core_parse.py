@@ -49,6 +49,19 @@ _IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".tiff
 _FILENAME_RE = re.compile(r"(?i)\bfile_?name\s*[=:]\s*\"?([^\s\"&)]+)")
 
 
+def _voice_inline_transcript(content: str) -> str:
+    """取钉钉语音消息自带的识别文字（``[语音消息]`` 标记之前的正文）。
+
+    钉钉入站语音的 content 常为「识别出的文字\\n[语音消息](mediaId=...) 注意：…」，
+    这段文字可直接供 LLM 使用。没有则返回空串，交给本地 TinyASR。
+    """
+    s = content or ""
+    s = re.sub(r"\[语音消息\]\(mediaId=[^)]*\)[\s\S]*$", "", s)
+    s = re.sub(r"注意：如需下载使用[\s\S]*$", "", s)
+    s = s.strip()
+    return s if re.search(r"[0-9A-Za-z\u4e00-\u9fff]", s) else ""
+
+
 def _detect_media_kind(raw_content: str) -> str:
     """含 mediaId 的非 JSON content 归类为 image / video / voice / file。
 
@@ -251,6 +264,9 @@ class ParseMixin(PollerMixinBase):
                 "text": "text",
                 "image": "image",
                 "voice": "voice",
+                # 钉钉真实入站语音消息的 msgType 是 audio（不是 voice），
+                # 不映射会让语音被当成未知文本类型：既不转写也不触发语音回复。
+                "audio": "voice",
                 "video": "video",
                 "file": "file",
                 "link": "link",
@@ -582,10 +598,17 @@ class ParseMixin(PollerMixinBase):
             if local_path:
                 content = f"{content}\n[本地文件] {local_path}"
             if msg_type == "voice" and getattr(self.config, "voice_asr_enabled", False):
-                # 语音消息转写：下载后的 AMR/OPUS/MP3 交给 TinyASR 本地识别，
-                # 把转写文本注入正文供 LLM 理解。失败仅标记 voice_asr_failed，不阻断收消息。
+                # 语音消息转写：优先用钉钉随消息下发的识别文字；没有才下载后交给
+                # TinyASR 本地识别，把转写文本注入正文供 LLM 理解。失败仅标记
+                # voice_asr_failed，不阻断收消息。
+                inline_transcript = _voice_inline_transcript(content)
                 transcript = ""
-                if local_path:
+                if inline_transcript:
+                    logger.info(
+                        "[轮询器] 语音消息自带识别文字，跳过本地转写: %s -> %s",
+                        msg_id[:20], inline_transcript[:80],
+                    )
+                elif local_path:
                     try:
                         from src.asr.tinyasr import transcribe_voice_file
 
@@ -601,7 +624,7 @@ class ParseMixin(PollerMixinBase):
                 if transcript:
                     content = f"{content}\n[语音转写] {transcript}"
                     logger.info("[轮询器] 语音转写完成: %s -> %s", msg_id[:20], transcript[:80])
-                else:
+                elif not inline_transcript:
                     voice_asr_failed = True
 
         # 把已下载媒体的本地绝对路径追加到正文，便于分身引用/转发

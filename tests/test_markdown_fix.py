@@ -264,3 +264,70 @@ class TestAdaptiveDispatch:
         # A 在 box 里被右补空格与 "备注" 列对齐
         assert "│ A" in out
         assert wide in out  # 完整保留，不截断
+
+
+class TestDingtalkCardAndParagraphs:
+    """钉钉出站整形：内部卡片标记转 markdown + 单换行补空行（钉钉会把单换行折成空格）。"""
+
+    def test_convert_card_markup_to_bold_title(self):
+        from src.im_adapter.markdown_fix import convert_card_markup
+        src = '<card title="🌤 北京海淀天气 · 1/1 周五">\n明天**晴**。\n</card>'
+        out = convert_card_markup(src)
+        assert "<card" not in out and "</card>" not in out
+        assert out.strip() == "**🌤 北京海淀天气 · 1/1 周五**\n\n明天**晴**。"
+
+    def test_unclosed_card_still_converted(self):
+        from src.im_adapter.markdown_fix import convert_card_markup
+        out = convert_card_markup('<card title="标题">\n正文未闭合')
+        assert "<card" not in out
+        assert "**标题**" in out and "正文未闭合" in out
+
+    def test_ensure_paragraphs_inserts_blank_between_lines(self):
+        from src.im_adapter.markdown_fix import ensure_dingtalk_paragraphs
+        src = "明天大致晴朗。\n1. **降水**：无雨\n2. **风**：2级"
+        out = ensure_dingtalk_paragraphs(src)
+        assert out == "明天大致晴朗。\n\n1. **降水**：无雨\n\n2. **风**：2级"
+
+    def test_ensure_paragraphs_keeps_code_block_intact(self):
+        from src.im_adapter.markdown_fix import ensure_dingtalk_paragraphs
+        src = "看表：\n```\n| a | b |\n| - | - |\n```\n结束。"
+        out = ensure_dingtalk_paragraphs(src)
+        assert "| a | b |\n| - | - |" in out
+        assert out.index("```") < out.index("| a | b |")
+
+    def test_format_markdown_for_dingtalk_card_plus_paragraphs(self):
+        from src.im_adapter.markdown_fix import format_markdown_for_dingtalk
+        src = '<card title="天气">\n第一行。\n第二行。\n</card>'
+        out = format_markdown_for_dingtalk(src)
+        assert "**天气**" in out and "<card" not in out
+        assert "第一行。\n\n第二行。" in out
+
+    def test_dws_adapter_send_formats_card_and_paragraphs(self):
+        adapter = DwsAdapter(dry_run=True)
+        captured = {}
+
+        def fake_run(args):
+            captured["text"] = args[args.index("--text") + 1]
+            return {"success": True, "data": {}}
+
+        adapter.run = MagicMock(side_effect=fake_run)
+        adapter.chat_message_send(user="u", text='<card title="天气">\n**晴**。\n1. 降水：0\n2. 风：2级\n</card>')
+        sent = captured["text"]
+        assert "<card" not in sent
+        assert "**天气**" in sent
+        assert "**晴**。\n\n1. 降水：0\n\n2. 风：2级" in sent
+
+
+def test_prepare_outgoing_text_preserves_blank_lines():
+    """出站规整只压缩 3+ 连续换行，保留段落空行（否则钉钉会把内容折成一大段）。"""
+    from types import SimpleNamespace
+    from src.platform.runtime_reply_guard import ReplyGuardMixin
+
+    class _Dummy(ReplyGuardMixin):
+        def _mark_inbound_processed(self, message):  # pragma: no cover - 不应触发
+            raise AssertionError("非空文本不应触发标记")
+
+    msg = SimpleNamespace(chat_name="会话", chat_id="cid")
+    title, body = _Dummy()._prepare_outgoing_text("第一段。\n\n第二段。\n\n\n\n第三段。", msg)
+    assert title == "会话"
+    assert body == "第一段。\n\n第二段。\n\n第三段。"

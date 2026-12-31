@@ -129,9 +129,9 @@ platforms:
       # 任一步失败自动降级为文字回复；清洗后无内容（如全代码）同样只发文字。
       voice_tts_enabled: true                       # 语音回复总开关
       voice_reply_mode: voice_on_voice              # off / voice_on_voice（对方语音才语音回）/ always / both（语音+文字）
-      voice_tts_model_dir: ''                       # 空=默认 data/models/tts（需含 matcha-icefall-zh-baker/）
-      voice_tts_vocoder_path: ''                    # 空=使用 <model_dir>/vocos-22khz-univ.onnx
-      voice_tts_speaker_id: 0                       # 说话人 ID（Matcha zh-baker 仅 0）
+      voice_tts_model_dir: ''                       # 空=默认 data/models/tts（自动识别：优先 vits-melo-tts-zh_en，其次 matcha-icefall-zh-baker）
+      voice_tts_vocoder_path: ''                    # 仅 Matcha 模型需要；空=使用 <model_dir>/vocos-22khz-univ.onnx
+      voice_tts_speaker_id: 0                       # 说话人 ID（当前两个模型均为单说话人，传 0）
       voice_tts_speed: 1.0                          # 语速倍率（>0）
       voice_tts_max_chars: 250                      # 单段字数上限（约 60 秒，超长按句切段逐条发）
       voice_tts_timeout_seconds: 60                 # 单段合成 / 转码超时（秒）

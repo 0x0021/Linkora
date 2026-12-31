@@ -9,6 +9,7 @@ import pytest
 from src.tts.audio import check_audio_tools, probe_duration_ms, wav_to_ogg_opus
 from src.tts.sherpa_engine import (
     check_environment,
+    engine_kind,
     is_tts_ready,
     synthesize_to_wav,
 )
@@ -25,14 +26,15 @@ def test_synthesize_chinese_wav_and_duration(tmp_path):
     out = tmp_path / "hello.wav"
     audio = synthesize_to_wav(text, out, timeout=120)
     assert out.is_file() and out.stat().st_size > 10000
-    assert audio.sample_rate == 22050
+    expected_rate = 44100 if engine_kind() == "melo" else 22050
+    assert audio.sample_rate == expected_rate
     assert audio.duration_ms > 800  # 十个字以上至少 1 秒左右
     with wave.open(str(out), "rb") as wf:
         assert wf.getnchannels() == 1
         assert wf.getsampwidth() == 2
-        assert wf.getframerate() == 22050
+        assert wf.getframerate() == expected_rate
         frames = wf.getnframes()
-    expected_ms = int(round(frames * 1000 / 22050))
+    expected_ms = int(round(frames * 1000 / expected_rate))
     assert abs(audio.duration_ms - expected_ms) <= 2
 
     # 输出波形不能是静音

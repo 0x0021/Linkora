@@ -62,7 +62,7 @@ def _msg(chat_type="single", msg_type="voice", chat_id="cid1"):
 def _patch_tts(monkeypatch):
     """默认让环境就绪、合成/转码成功，测试只覆盖关心的环节。"""
     monkeypatch.setattr(service, "check_environment", lambda *a, **k: {"ready": True, "missing": []})
-    monkeypatch.setattr(service, "clean_text_for_tts", lambda t: t.strip())
+    monkeypatch.setattr(service, "clean_text_for_tts", lambda t, **k: t.strip())
 
     def fake_tts(text, wav, **kwargs):
         Path(wav).write_bytes(b"RIFFfake")
@@ -79,7 +79,7 @@ def _patch_tts(monkeypatch):
 
 
 def test_clean_empty_raises_clean_step(monkeypatch):
-    monkeypatch.setattr(service, "clean_text_for_tts", lambda t: "")
+    monkeypatch.setattr(service, "clean_text_for_tts", lambda t, **k: "")
     dws = FakeDws()
     with pytest.raises(VoiceReplyError) as ei:
         send_voice_reply("```code```", message=_msg(), dws=dws, cfg=_cfg())
@@ -192,3 +192,24 @@ def test_should_use_voice_matrix():
     assert should_use_voice(voice_msg, _cfg(), "feishu") is False
     assert should_use_voice(voice_msg, _cfg(), "wecom") is False
     assert should_use_voice(voice_msg, _cfg(voice_reply_mode="bogus"), "dingtalk") is True
+
+
+def test_clean_text_uses_engine_language_capability(monkeypatch):
+    """MeloTTS 双语模型保留英文原样；Matcha 纯中文词表才按字母中文化读。"""
+    seen = []
+
+    def fake_clean(t, **kw):
+        seen.append(kw.get("spell_english"))
+        return t.strip()
+
+    monkeypatch.setattr(service, "clean_text_for_tts", fake_clean)
+    monkeypatch.setattr(service, "engine_reads_english", lambda *a, **k: True)
+    send_voice_reply("请打开 VPN。", message=_msg(), dws=FakeDws(), cfg=_cfg())
+    monkeypatch.setattr(service, "engine_reads_english", lambda *a, **k: False)
+    send_voice_reply("请打开 VPN。", message=_msg(), dws=FakeDws(), cfg=_cfg())
+    assert seen == [False, True]
+
+
+def test_should_use_voice_accepts_audio_msg_type():
+    """钉钉真实语音消息解析层可能存成 audio，触发判定必须同样认。"""
+    assert should_use_voice(_msg(msg_type="audio"), _cfg(), "dingtalk") is True

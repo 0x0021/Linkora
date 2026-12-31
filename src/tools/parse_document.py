@@ -227,6 +227,12 @@ def post_process_ocr_text(raw_text: str, max_chars: int = 1500) -> str:
 
     text = "\n".join(p for p in paras if p.strip())
 
+    # 4.5 字符级紧凑（单一事实来源：src.ocr_postprocess.compact_ocr_text）
+    # 去汉字间/中英间误识空格、孤立装饰符号、空行与连续重复行；<card> 等
+    # 结构标记行原样保留，不影响前端卡片渲染与护栏边界。
+    from src.ocr_postprocess import compact_ocr_text
+    text = compact_ocr_text(text)
+
     # 5. 超长截断
     if len(text) > max_chars:
         text = text[:max_chars].rstrip() + f"\n…[OCR 内容过长已截断，原文共 {len(text)} 字]"

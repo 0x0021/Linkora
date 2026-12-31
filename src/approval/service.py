@@ -98,8 +98,10 @@ class ApprovalTransferService:
                     "缺少审批实例 ID 或审批标题，无法定位要转交的审批")
             inst_id = self.provider.find_instance_id(title_query.strip())
             if not inst_id:
+                extra = str(getattr(self.provider, "no_task_reason", "") or "").strip()
+                suffix = f"：{extra}" if extra else ""
                 raise ApprovalNotFoundError(
-                    f"按标题「{title_query.strip()}」未找到待处理的审批实例")
+                    f"按标题「{title_query.strip()}」未找到待处理的审批实例{suffix}")
 
         # 2) 解析详情（标题/发起人/当前节点/表单字段）
         detail = self.provider.get_detail(inst_id)

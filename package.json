@@ -14,7 +14,10 @@
   },
   "overrides": {
     "source-map-js": "1.2.2",
-    "flat-cache": "6.1.23"
+    "flat-cache": "6.1.23",
+    "ws": "8.23.4",
+    "js-yaml": "4.3.3",
+    "parse5": "8.1.1"
   },
   "scripts": {
     "test:frontend": "vitest run",

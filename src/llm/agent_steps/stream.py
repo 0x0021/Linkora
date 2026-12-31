@@ -7,7 +7,13 @@ from __future__ import annotations
 import logging
 from typing import Iterator
 
-from src.llm.reply_sanity import MEANINGLESS, classify_reply, is_outbound_text
+from src.llm.reply_sanity import (
+    MEANINGLESS,
+    classify_reply,
+    dedupe_repeated_sentences,
+    is_outbound_text,
+    is_self_repetitive,
+)
 from src.llm.stream_helper import StreamDegenerate
 from src.llm.style import gate_reply
 
@@ -49,6 +55,10 @@ def handle_stream_response(
         )
         return reason or ("" if is_outbound_text(final_text) else MEANINGLESS)
 
+    def _progress_text(accumulated: str) -> str:
+        # 流式途中已复读：展示层先去重，终态仍会按 SELF_REPEAT 撤回重试
+        return dedupe_repeated_sentences(accumulated) if is_self_repetitive(accumulated) else accumulated
+
     yield from _helper(
         stream,
         message,
@@ -58,4 +68,5 @@ def handle_stream_response(
         ensure_complete_fn=lambda text, _c: agent._ensure_complete_reply(text),
         gate_reply_fn=lambda reply, user_name, user_title: gate_reply(reply, user_name, user_title),
         is_degenerate_fn=_is_degenerate,
+        progress_text_fn=_progress_text,
     )

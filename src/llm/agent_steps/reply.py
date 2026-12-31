@@ -16,7 +16,7 @@ from src.llm.usage_ledger import purpose_scope
 from src.llm.rag_strict import resolve_strict_mode
 from src.llm.reply import enforce_brevity, gate_reply, strip_internal_artifacts
 from src.llm.reply_helper import ensure_complete_reply
-from src.llm.reply_sanity import ECHO, MEANINGLESS, classify_reply
+from src.llm.reply_sanity import ECHO, MEANINGLESS, SELF_REPEAT, classify_reply
 from src.llm.reaction_resolution import (
     build_resolution_note,
     collect_owner_resolved_msg_ids,
@@ -53,6 +53,27 @@ _EMPTY_CORRECTION_NOTE = (
     "信息不足就说明卡在哪、需要什么确认。禁止只回复标点或占位符，"
     "也禁止照抄内部历史消息格式行。"
 )
+
+#: ── 自复读纠正（2026-12-31 Jira 报工截图事故）────────────────────────────
+#: 弱模型把同一句「我确认下…流程」改写成十来个近义句连发。这类输出有内容、
+#: 不抄输入，旧护栏全部漏网；终态判定命中后按退化统一重试/抑制。
+_REPEAT_CORRECTION_NOTE = (
+    "【纠正】你上一条回复把同一句话反复改写成了很多句（模型复读），没有给出有效答复。"
+    "请只输出一次结论：需要工具就调用工具；能办就直接给出简明答复；"
+    "信息不足就说明卡在哪、需要什么确认。严禁重复同一句话或近义句。"
+)
+
+#: 退化原因码 → 日志/纠正话术的映射
+_DEGENERATE_LABELS = {
+    ECHO: "复述",
+    SELF_REPEAT: "复读",
+    MEANINGLESS: "退化输出",
+}
+_DEGENERATE_NOTES = {
+    ECHO: _ECHO_CORRECTION_NOTE,
+    SELF_REPEAT: _REPEAT_CORRECTION_NOTE,
+    MEANINGLESS: _EMPTY_CORRECTION_NOTE,
+}
 
 
 def _is_verbatim_user_echo(reply: str, incoming_text: str, history) -> bool:
@@ -238,13 +259,13 @@ def process_message(
         """非人话回复统一处置：纠正重试一次，之后整条抑制。True=已抑制，False=已注入纠正继续下一轮。"""
         nonlocal echo_retried
         logger.warning(
-            "[防%s] LLM 回复无实质内容，已拦截（%d 字）: %s",
-            "复述" if reason == ECHO else "退化输出",
+            "[防%s] LLM 回复无效，已拦截（%d 字）: %s",
+            _DEGENERATE_LABELS.get(reason, "退化"),
             len(reply), reply[:60],
         )
         if not echo_retried and llm_rounds < max_rounds:
             echo_retried = True
-            correction = _ECHO_CORRECTION_NOTE if reason == ECHO else _EMPTY_CORRECTION_NOTE
+            correction = _DEGENERATE_NOTES.get(reason, _EMPTY_CORRECTION_NOTE)
             messages.append({"role": "system", "content": correction})
             return False
         return True

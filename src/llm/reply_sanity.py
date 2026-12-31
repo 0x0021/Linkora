@@ -58,6 +58,7 @@ _NON_HUMAN_CHARS = re.compile(r'[\s\(\)\[\]\u200b-\u200f\ufeff]')
 OK = ""
 MEANINGLESS = "meaningless"  # 空壳：纯标点 / 纯占位符 / 纯媒体引用
 ECHO = "echo"                # 回声：逐字复述用户原话，或照抄内部历史格式行
+SELF_REPEAT = "self_repeat"  # 自复读：模型退化，把同一句/近义句反复改写输出多遍
 
 # ---------------------------------------------------------------------------
 # 内部决策自述（2026-12-25 截图事故）
@@ -309,6 +310,77 @@ def _is_input_derived(reply_norm: str, source_norm: str) -> bool:
     return False
 
 
+# ---------------------------------------------------------------------------
+# 自复读判定（模型退化：同一句/近义句重复多遍）
+# ---------------------------------------------------------------------------
+# 2026-12-31 截图事故：弱模型面对「对方在 Jira 上报工」这类没有现成流程可答的
+# 问题时，退化成复读机——把「我确认下 Jira 报工 PIN 过期处理流程」改写成十来个
+# 近义句连续输出（「我查一下…」「我确认一下…」），一口气发出去。
+# 与既有三类事故的本质区别：
+#   · 空壳（MEANINGLESS）= 没内容；
+#   · 回声（ECHO）      = 抄输入侧；
+#   · 决策自述          = 抄 system prompt；
+#   · 本类              = 有内容，但内容在**回复内部**自我复制。
+# 判定只定义「什么是同一句话的重复」，不枚举截图里的具体句式。
+#: 句切分：保留句末标点/换行，用于还原原文做去重。
+_SENTENCE_SEG = re.compile(r'(?<=[。！？!?；;])|\n+')
+#: 参与复读判定的句子最短归一化长度（过滤「好的」「收到」等短寒暄）。
+_REPEAT_MIN_SENTENCE_CHARS = 6
+#: 两句近重复的字符相似度阈值（容忍「确认/查一下」这类改写）。
+_REPEAT_SENTENCE_SIMILARITY = 0.72
+#: 至少出现多少句近重复、且占有效句比例达到多少，才判自复读。
+_REPEAT_MIN_DUP = 3
+_REPEAT_MIN_DUP_RATIO = 0.6
+
+
+def _split_sentences_keep(text: str) -> list[str]:
+    return [seg for seg in _SENTENCE_SEG.split(text or "") if seg and seg.strip()]
+
+
+def _is_near_duplicate_sentence(a: str, b: str) -> bool:
+    """两句归一化文本是否「几乎同一句话」：相等 / 短句被长句包含 / 高相似度。"""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    if shorter in longer and len(shorter) / len(longer) >= 0.6:
+        return True
+    if len(shorter) < _REPEAT_MIN_SENTENCE_CHARS:
+        return False
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= _REPEAT_SENTENCE_SIMILARITY
+
+
+def is_self_repetitive(text: str) -> bool:
+    """回复内部是否出现退化式自复读（同一句/近义句重复多遍）。
+
+    逐句归一化后统计「与前面某句近重复」的句子数量；短寒暄句不参与。
+    要求 ≥4 个有效长句、近重复句 ≥3 且占比 ≥60%，正常列表/步骤不会触发。
+    """
+    norms = [_normalize_echo_text(s) for s in _split_sentences_keep(text)]
+    norms = [n for n in norms if len(n) >= _REPEAT_MIN_SENTENCE_CHARS]
+    if len(norms) < _REPEAT_MIN_DUP + 1:
+        return False
+    dup = 0
+    for i, cur in enumerate(norms):
+        if any(_is_near_duplicate_sentence(cur, prev) for prev in norms[:i]):
+            dup += 1
+    return dup >= _REPEAT_MIN_DUP and dup / len(norms) >= _REPEAT_MIN_DUP_RATIO
+
+
+def dedupe_repeated_sentences(text: str) -> str:
+    """删掉与前文近重复的句子，只保留首次出现的版本（用于流式展示去重）。"""
+    kept: list[tuple[str, str]] = []
+    for seg in _split_sentences_keep(text):
+        norm = _normalize_echo_text(seg)
+        if len(norm) >= _REPEAT_MIN_SENTENCE_CHARS and any(
+            _is_near_duplicate_sentence(norm, prev_norm) for _, prev_norm in kept
+        ):
+            continue
+        kept.append((seg, norm))
+    return "".join(seg for seg, _ in kept)
+
+
 def classify_reply(
     reply: str,
     *,
@@ -316,7 +388,7 @@ def classify_reply(
     history: tuple | list = (),
     sender_name: str = "",
 ) -> str:
-    """判定 LLM 回复是否属于「非人话」，返回 :data:`OK` / :data:`MEANINGLESS` / :data:`ECHO`。
+    """判定 LLM 回复是否属于「非人话」，返回 :data:`OK` / :data:`MEANINGLESS` / :data:`ECHO` / :data:`SELF_REPEAT`。
 
     Args:
         reply: 模型本轮产生的原始回复。
@@ -356,7 +428,12 @@ def classify_reply(
         if _is_input_derived(reply_norm, _normalize_echo_text(src, speakers)):
             return ECHO
 
-    # 4) 内部决策自述：模型把 system prompt 的判定规则写成了正文。
+    # 4) 自复读：模型退化，同一句/近义句重复多遍（2026-12-31 Jira 报工截图）。
+    #    放在输入派生之后：若既抄输入又复读，按 ECHO 拦即可，结果一致。
+    if is_self_repetitive(text):
+        return SELF_REPEAT
+
+    # 5) 内部决策自述：模型把 system prompt 的判定规则写成了正文。
     #    整条回复若**只有**决策自述（剥掉后不剩实质内容），属退化输出；
     #    若自述之后还跟了正常回答，交给清洗层剥离前缀后正常发出（不拦）。
     if is_decision_narration(text):

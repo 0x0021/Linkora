@@ -26,6 +26,7 @@ def handle_stream_response(
     ensure_complete_fn,
     gate_reply_fn,
     is_degenerate_fn=None,
+    progress_text_fn=None,
 ) -> Iterator[str | StreamDegenerate]:
     """处理流式 LLM 响应，发送占位消息并逐步更新。
 
@@ -38,6 +39,8 @@ def handle_stream_response(
         gate_reply_fn: gate_reply 函数（接收 reply, user_name, user_title）
         is_degenerate_fn: 可选，接收 (accumulated, final_text) 返回退化原因码；
             命中时撤回占位消息并产出 StreamDegenerate，绝不把空壳留在对话里。
+        progress_text_fn: 可选，接收累计原文返回「用于中途更新的展示文本」；
+            流式期就命中自复读时逐句去重，不让用户先看到满屏复读再被撤回。
     """
     from src.llm.client import LLMStreamChunk
 
@@ -68,7 +71,11 @@ def handle_stream_response(
                 if now - last_update_time >= update_interval or len(accumulated_content) > 200:
                     if msg_id and accumulated_content.strip():
                         try:
-                            text_to_update = enforce_brevity_fn(None, accumulated_content)
+                            progress = (
+                                progress_text_fn(accumulated_content)
+                                if progress_text_fn else accumulated_content
+                            )
+                            text_to_update = enforce_brevity_fn(None, progress)
                             if text_to_update:
                                 im_adapter.chat_message_update(
                                     message_id=msg_id,

@@ -17,7 +17,16 @@ import pytest
 
 from src.llm.client import LLMResponse, LLMStreamChunk
 from src.llm.reply import sanitize_reply
-from src.llm.reply_sanity import ECHO, MEANINGLESS, OK, classify_reply, is_outbound_text
+from src.llm.reply_sanity import (
+    ECHO,
+    MEANINGLESS,
+    OK,
+    SELF_REPEAT,
+    classify_reply,
+    dedupe_repeated_sentences,
+    is_outbound_text,
+    is_self_repetitive,
+)
 from src.models import Message
 
 # ── 全谱系退化形态 ──────────────────────────────────────────────────────
@@ -136,6 +145,79 @@ def test_authored_reply_not_blocked_by_derived_model(reply):
     assert classify_reply(
         reply, incoming_text=INCIDENT_INCOMING, sender_name="吴佳丽"
     ) == OK, repr(reply)
+
+
+# ── 自复读（2026-12-31 Jira 报工截图事故）──────────────────────────────
+#: 截图原文：模型把「我确认下 Jira 报工 PIN 过期处理流程」改写 11 遍连发。
+SELF_REPEAT_INCIDENT = (
+    "我先确认下 Jira 里 PIN 流程。我确认一下 Jira 报工用的 PIN 过期处理流程。"
+    "我查一下 Jira 报工 PIN 过期处理流程。我确认下 Jira 报工 PIN 过期处理流程。"
+    "我查一下 Jira 报工 PIN 过期处理流程。我确认下 Jira 报工 PIN 过期处理流程。"
+    "我确认下 Jira 报工用的 PIN 过期处理流程。我查一下 Jira 报工 PIN 过期处理流程。"
+    "我查一下 Jira 报工 PIN 过期处理流程。我确认一下 Jira 报工 PIN 过期处理流程。"
+    "我查一下 Jira 报工 PIN 过期处理流程。"
+)
+SELF_REPEAT_VALID = [
+    "1. 打开钉钉\n2. 打开工作台\n3. 进入OA审批\n4. 搜索PIN续期\n5. 提交申请",
+    "请先打开钉钉工作台，进入 OA 审批。然后搜索 PIN 续期，按提示填写过期时间和时长。最后提交等审批通过。",
+    "第一步：打开钉钉。第二步：进入工作台。第三步：找到 OA 审批。第四步：提交申请。",
+    "工时报工用的 PIN 过期这事，我这边没有直接续期的权限，得走 OA 审批流程。"
+    "你先在钉钉工作台 OA 审批里提一个 PIN，说明下过期时间和需要延长的时长，"
+    "审批通过后再填工时。模板，把报工系统的名称发我，我确认下流程。",
+]
+
+
+def test_self_repeat_incident_detected():
+    assert is_self_repetitive(SELF_REPEAT_INCIDENT)
+    assert classify_reply(SELF_REPEAT_INCIDENT, incoming_text="我们是在Jira上报的") == SELF_REPEAT
+
+
+def test_self_repeat_dedupe_keeps_first_occurrence():
+    deduped = dedupe_repeated_sentences(SELF_REPEAT_INCIDENT)
+    assert deduped == "我先确认下 Jira 里 PIN 流程。我确认一下 Jira 报工用的 PIN 过期处理流程。"
+    assert not is_self_repetitive(deduped)
+
+
+@pytest.mark.parametrize("reply", SELF_REPEAT_VALID)
+def test_normal_replies_not_blocked_by_self_repeat(reply):
+    assert is_self_repetitive(reply) is False, repr(reply)
+    assert classify_reply(reply) == OK, repr(reply)
+
+
+def test_nonstream_self_repeat_retried_then_normal_reply():
+    agent = _make_agent()
+    agent.client = _FakeClient([_resp(SELF_REPEAT_INCIDENT), _resp("收到，我先帮你确认 Jira 的报工流程。")])
+    reply = agent.process_message(_msg("我们是在Jira上报的"), history=[])
+    assert agent.client.calls == 2
+    assert reply.text == "收到，我先帮你确认 Jira 的报工流程。"
+    # 纠正提示应进入第二次调用的消息里
+    assert any("复读" in (m.get("content") or "") for m in agent.client.seen_messages[-1])
+
+
+def test_nonstream_persistent_self_repeat_suppressed():
+    agent = _make_agent()
+    agent.client = _FakeClient([_resp(SELF_REPEAT_INCIDENT), _resp(SELF_REPEAT_INCIDENT)])
+    reply = agent.process_message(_msg("我们是在Jira上报的"), history=[])
+    assert agent.client.calls == 2
+    assert reply.text == ""
+    assert reply.already_sent is False
+
+
+def test_stream_self_repeat_recalls_and_dedupes_progress():
+    """流式复读：中途更新用去重文本（不把满屏复读推给用户），终态撤回并纠正重试。"""
+    agent = _stream_agent()
+    chunks = [SELF_REPEAT_INCIDENT[i:i + 18] for i in range(0, len(SELF_REPEAT_INCIDENT), 18)]
+    agent.client = _FakeClient([
+        iter([_chunk(c) for c in chunks] + [_chunk("", is_done=True)]),
+        _resp("收到，我先帮你确认 Jira 的报工流程。"),
+    ])
+    reply = agent.process_message(_msg("我们是在Jira上报的"), history=[], enable_stream=True)
+    assert agent.client.calls == 2
+    assert reply.text == "收到，我先帮你确认 Jira 的报工流程。"
+    agent.im_adapter.chat_message_recall.assert_called_once()
+    for call in agent.im_adapter.chat_message_update.call_args_list:
+        shown = call.kwargs.get("text", "")
+        assert not is_self_repetitive(shown), shown
 
 
 # ── 非流式主链路 ────────────────────────────────────────────────────────

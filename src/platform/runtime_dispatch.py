@@ -52,6 +52,12 @@ class ReplyDispatchMixin(EngineMixinBase):
         护栏拦截 / peer 信息缺失时内部完成「标记已处理」并返回 (False, None)；
         DWS 异常原样上抛，由 _send_reply 统一做退避处理。
         """
+        # 语音回复优先：命中触发策略时先尝试 TTS → dws 音频文件消息；
+        # 成功且非 both 模式直接返回（跳过文字发送），失败/不可用自动落回文字路径。
+        voice_result = self._maybe_send_voice_reply(message, filtered, reply_uuid)
+        if voice_result is not None:
+            logger.info("[发送] 语音回复 DWS 返回: %s", voice_result)
+            return True, voice_result
         if message.chat_type == "group":
             logger.info("[发送] 群聊回复: group=%s, text=%s", message.chat_id, filtered[:50])
             # === 话题(Thread)内回复 ===

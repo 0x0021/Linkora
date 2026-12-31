@@ -124,6 +124,17 @@ platforms:
       voice_asr_timeout_seconds: 60                 # ffmpeg / 转写单步超时（秒）
       voice_asr_model_dir: ''                       # 空=默认 data/models/tinyasr
       voice_asr_cli_path: ''                        # 空=使用 <model_dir>/tinyasr-cli
+      # —— 语音回复（本地 sherpa-onnx TTS，纯本地合成、无云端调用；bash scripts/setup_tts.sh 安装） ——
+      # 仅钉钉生效：语音经既有 dws 链路以音频文件消息（--msg-type audio）发出，无需额外凭证。
+      # 任一步失败自动降级为文字回复；清洗后无内容（如全代码）同样只发文字。
+      voice_tts_enabled: true                       # 语音回复总开关
+      voice_reply_mode: voice_on_voice              # off / voice_on_voice（对方语音才语音回）/ always / both（语音+文字）
+      voice_tts_model_dir: ''                       # 空=默认 data/models/tts（需含 matcha-icefall-zh-baker/）
+      voice_tts_vocoder_path: ''                    # 空=使用 <model_dir>/vocos-22khz-univ.onnx
+      voice_tts_speaker_id: 0                       # 说话人 ID（Matcha zh-baker 仅 0）
+      voice_tts_speed: 1.0                          # 语速倍率（>0）
+      voice_tts_max_chars: 250                      # 单段字数上限（约 60 秒，超长按句切段逐条发）
+      voice_tts_timeout_seconds: 60                 # 单段合成 / 转码超时（秒）
       # —— 多组织 / 跨组织 ——
       target_org_corp_id: ''                        # 多组织环境下仅轮询该组织；留空=当前登录 profile 所属组织
       # —— 会话黑名单容错 ——

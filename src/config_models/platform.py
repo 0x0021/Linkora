@@ -118,6 +118,22 @@ class PollerConfig(BaseModel):
     voice_asr_timeout_seconds: int = 60  # ffmpeg / tinyasr-cli 单步超时（秒）
     voice_asr_model_dir: str = ""  # 空=默认 data/models/tinyasr
     voice_asr_cli_path: str = ""  # 空=使用 <model_dir>/tinyasr-cli
+    # 语音回复（本地 sherpa-onnx TTS，纯本地合成，不调用任何云端语音 API）：
+    # 触发策略 voice_reply_mode：
+    #   off             关闭语音回复（始终文字）
+    #   voice_on_voice  对方发语音 → 语音回复；对方发文字 → 文字回复（默认）
+    #   always          始终语音回复
+    #   both            语音 + 文字同时发送
+    # 仅钉钉平台生效（语音经既有 dws 链路以音频文件消息发出，无需额外应用凭证）。
+    # 模型由 scripts/setup_tts.sh 准备在 data/models/tts/（已 gitignore）。
+    voice_tts_enabled: bool = True
+    voice_reply_mode: str = "voice_on_voice"
+    voice_tts_model_dir: str = ""  # 空=默认 data/models/tts
+    voice_tts_vocoder_path: str = ""  # 空=使用 <model_dir>/vocos-22khz-univ.onnx
+    voice_tts_speaker_id: int = 0  # Matcha zh-baker 只有 1 个说话人（0）
+    voice_tts_speed: float = 1.0  # 语速倍率（>0）
+    voice_tts_max_chars: int = 250  # 单段语音字符上限（约 60 秒）
+    voice_tts_timeout_seconds: int = 60  # 单段合成 / 转码超时（秒）
     # 目标组织（多组织环境下只轮询该组织的会话，避免反复触发跨组织权限验证/弹窗）。
     # 留空 = 自动使用当前登录的 DWS profile 所属组织；否则填 dws profile list 里的 corpId。
     # 跨组织会话会被持久化跳过（加入无效会话黑名单），不再每轮重试。

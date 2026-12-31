@@ -60,6 +60,8 @@ dependencies = [
     # 于 1.0 时 SIGSEGV（opencv#29794）；PR #30486 已修，5.1 经真实图压测全过。
     # 详见 requirements.txt 同条注释 / 2026-11-19 崩溃报告。
     "opencv-python==5.1.0.95",
+    # 本地语音合成运行时（离线 TTS，CPU 推理）；模型文件不入库，见 scripts/setup_tts.sh
+    "sherpa-onnx==2.0.4",
     # ---- 文档解析 ----
     "beautifulsoup4==4.15.0",
     "pdfplumber==0.11.11",

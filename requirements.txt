@@ -54,6 +54,12 @@ rapidocr-onnxruntime==1.4.4
 # 升级前必须重跑「略小于 1.0 缩放」压测，不能只看普通 resize。
 opencv-python==5.1.0.95
 
+# ---- 本地语音合成 / 语音消息 ----
+# sherpa-onnx：离线 TTS 运行时（Apache-2.0，CPU 推理，自带 ONNX Runtime）。
+# 模型文件（Matcha zh-baker + vocos 声码器）不进仓库，由 scripts/setup_tts.sh
+# 下载到 data/models/tts/。wheel 约 13.5 MiB，安装后约 42 MiB。
+sherpa-onnx==2.0.4
+
 # ---- 文档解析 ----
 # beautifulsoup4：HTML 正文抽取。URL 入库（web/routers/kb.py）、文档解析器
 # （src/tools/parse_document.py）与历史消息清洗（src/memory/sqlite_store.py）均依赖，

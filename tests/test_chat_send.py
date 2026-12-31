@@ -55,7 +55,7 @@ def test_file_audio_video_flag_mapping():
         dws.chat_message_send(group="G", msg_type=mt, file_path="/tmp/x")
         a = _sent_args(dws)
         assert a[a.index("--msg-type") + 1] == mt
-        assert a[a.index("--file-path") + 1] == "/tmp/x"
+        assert a[a.index("--file") + 1] == "/tmp/x"
 
 
 def test_at_open_dingtalk_ids_injects_placeholder():

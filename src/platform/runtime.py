@@ -46,6 +46,7 @@ from .runtime_reply_guard import (
     REPLY_SEND_RATE_LIMIT_BACKOFF_DEFAULT,  # noqa: F401
 )
 from .runtime_dispatch import ReplyDispatchMixin
+from .runtime_voice import VoiceReplyMixin
 from .runtime_inbound import InboundMixin
 from .runtime_llm_reply import LLMReplyMixin
 
@@ -54,6 +55,7 @@ class RuntimeMixin(  # noqa: F811 组合运行时子 mixin
     LifecycleMixin,
     SetupMixin,
     ReplyGuardMixin,
+    VoiceReplyMixin,
     ReplyDispatchMixin,
     InboundMixin,
     LLMReplyMixin,

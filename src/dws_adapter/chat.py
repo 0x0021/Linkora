@@ -789,7 +789,7 @@ class DwsAdapterChatMixin(DwsAdapterBase):
         elif mt in ("file", "audio", "video"):
             if not file_path:
                 raise ValueError(f"msg_type={mt} 需要 file_path（本地文件路径）")
-            args.extend(["--msg-type", mt, "--file-path", file_path])
+            args.extend(["--msg-type", mt, "--file", file_path])
             if text:
                 if classify_message_format(text) == "markdown" and not self.supports_markdown_tables:
                     text = normalize_markdown_for_platform(text, supports_tables=False)

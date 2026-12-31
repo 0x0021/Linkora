@@ -245,3 +245,125 @@
     color: var(--text-tertiary);
     text-align: right;
 }
+
+/* ---- 语音转写模型卡（TinyASR，整行铺开） ---- */
+.model-card--asr { grid-column: 1 / -1; }
+.models-cards > div { min-width: 0; display: flex; }
+.models-cards > div > .model-card { flex: 1; min-width: 0; }
+
+.asr-deps, .asr-plats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    justify-content: flex-end;
+}
+.asr-dep, .asr-plat {
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.08rem 0.4rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    white-space: nowrap;
+}
+.asr-dep.is-ok, .asr-plat.is-on {
+    color: var(--brand-success);
+    background: rgba(22, 163, 74, 0.1);
+    border-color: rgba(22, 163, 74, 0.25);
+}
+.asr-dep.is-missing {
+    color: var(--brand-danger);
+    background: rgba(220, 38, 38, 0.1);
+    border-color: rgba(220, 38, 38, 0.28);
+}
+.asr-plat.is-off { color: var(--text-tertiary); background: var(--bg-subtle); }
+
+/* 未就绪/已禁用提示 */
+.asr-install {
+    margin-top: 0.55rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: var(--radius-sm);
+    background: rgba(245, 158, 11, 0.1);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+.asr-install i { color: var(--brand-warning); }
+.asr-install--muted {
+    background: var(--bg-subtle);
+    border-color: var(--border-color);
+    color: var(--text-secondary);
+}
+.asr-install--muted i { color: var(--text-tertiary); }
+.asr-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 0.05rem 0.35rem;
+}
+.asr-copy-btn { padding: 0.12rem 0.45rem; font-size: 0.72rem; }
+
+/* 在线试转写 */
+.asr-test {
+    margin-top: 0.6rem;
+    padding-top: 0.55rem;
+    border-top: 1px dashed var(--border-color);
+}
+.asr-test-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+.asr-file-btn {
+    position: relative;
+    flex: 1;
+    min-width: 220px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.32rem 0.6rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    background: var(--bg-subtle);
+    border: 1px dashed var(--border-color);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.asr-file-btn:hover { border-color: var(--brand-primary); color: var(--text-primary); }
+.asr-file-btn.is-disabled { opacity: 0.55; cursor: not-allowed; }
+.asr-file-btn.is-disabled:hover { border-color: var(--border-color); color: var(--text-secondary); }
+.asr-file-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+.asr-run-btn { white-space: nowrap; }
+.asr-test-result {
+    margin-top: 0.5rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    font-size: 0.8rem;
+    color: var(--text-primary);
+}
+.asr-test-meta { font-size: 0.7rem; color: var(--text-tertiary); margin-bottom: 0.2rem; }
+.asr-test-text { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+.asr-test-pending { color: var(--text-secondary); }
+.asr-test-error {
+    color: var(--brand-danger);
+    background: rgba(220, 38, 38, 0.07);
+    border-color: rgba(220, 38, 38, 0.25);
+}
+.asr-test-note { margin-top: 0.35rem; font-size: 0.7rem; color: var(--text-tertiary); }

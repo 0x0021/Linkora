@@ -224,6 +224,34 @@ def _apply_poller_advanced(update: ConfigUpdate, cfg: AppConfig):
         cfg.poller.image_ocr_enabled = update.poller_image_ocr_enabled
     if update.poller_image_temp_dir is not None:
         cfg.poller.image_temp_dir = update.poller_image_temp_dir
+    # 语音转写（TinyASR）：Web 一处保存，钉钉/飞书/企微各平台 poller 同步生效，
+    # 避免只改到 cfg.poller（钉钉别名）而飞书/企微仍沿用旧值
+    voice_asr_updates = {
+        "voice_asr_enabled": update.poller_voice_asr_enabled,
+        "voice_asr_lang": (
+            update.poller_voice_asr_lang.strip()
+            if update.poller_voice_asr_lang is not None else None
+        ),
+        "voice_asr_timeout_seconds": update.poller_voice_asr_timeout_seconds,
+        "voice_asr_model_dir": (
+            (update.poller_voice_asr_model_dir or "").strip()
+            if update.poller_voice_asr_model_dir is not None else None
+        ),
+        "voice_asr_cli_path": (
+            (update.poller_voice_asr_cli_path or "").strip()
+            if update.poller_voice_asr_cli_path is not None else None
+        ),
+    }
+    if any(v is not None for v in voice_asr_updates.values()):
+        targets = [cfg.poller]
+        for p in getattr(cfg, "platforms", None) or []:
+            pp = getattr(p, "poller", None)
+            if pp is not None and all(pp is not t for t in targets):
+                targets.append(pp)
+        for target in targets:
+            for attr, val in voice_asr_updates.items():
+                if val is not None:
+                    setattr(target, attr, val)
     if update.poller_list_all_empty_alert_rounds is not None:
         cfg.poller.list_all_empty_alert_rounds = update.poller_list_all_empty_alert_rounds
 
@@ -770,6 +798,25 @@ def _validate_update_config(update: Any) -> None:
         _safe_writable_path(update.storage_backup_dir, "storage.backup_dir")
     if update.logging_file is not None:
         _safe_writable_path(update.logging_file, "logging.file")
+    if update.poller_voice_asr_lang is not None:
+        if not re.match(r"^[A-Za-z0-9_-]{1,20}$", update.poller_voice_asr_lang.strip()):
+            raise HTTPException(
+                status_code=400,
+                detail="voice_asr_lang 仅允许 1-20 位字母/数字/下划线/连字符",
+            )
+    if update.poller_voice_asr_timeout_seconds is not None:
+        t = update.poller_voice_asr_timeout_seconds
+        if not (1 <= t <= 3600):
+            raise HTTPException(
+                status_code=400,
+                detail=f"voice_asr_timeout_seconds 需在 1-3600 秒之间: {t}",
+            )
+    for _path_field in ("poller_voice_asr_model_dir", "poller_voice_asr_cli_path"):
+        _val = getattr(update, _path_field)
+        if _val and ".." in _val.replace("\\", "/").split("/"):
+            raise HTTPException(
+                status_code=400, detail=f"{_path_field} 含非法路径段: {_val}"
+            )
 
 
 # ============ Tools ============

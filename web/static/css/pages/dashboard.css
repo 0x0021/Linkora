@@ -849,6 +849,7 @@
     transform: translateY(-2px);
     border-color: rgba(var(--brand-primary-rgb), 0.3);
 }
+.ov-chip.is-clickable { cursor: pointer; }
 .ov-chip-ico {
     width: 18px;
     height: 18px;

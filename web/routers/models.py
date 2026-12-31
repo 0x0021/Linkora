@@ -1,9 +1,12 @@
-"""本地模型状态路由：重排(rerank) + 嵌入(embedding) 模型的实时状态与资源占用。
+"""本地模型状态路由：重排(rerank) + 嵌入(embedding) + 语音转写(ASR) 模型的状态与资源占用。
 
 前端「模型状态」页（js/pages/models.js）轮询此端点，以卡片 + 仪表形式展示：
 - embedding：模型名 / 提供方 / 离线模式 / 加载状态（含下载进度）
 - rerank：配置开关 / 模型名 / 是否已 lazy-load 进内存 / 运行设备
+- asr：TinyASR 本地语音转写开关 / 依赖体检（ffmpeg、tinyasr-cli、模型、VAD）/ 各平台启用情况
 - system：CPU / 内存 / 当前进程资源 / GPU（NVIDIA via pynvml、CUDA via torch、Apple MPS 优雅降级）
+
+另提供 ``POST /api/asr/test``：上传一段音频试转写，返回文本与耗时（模型状态页的在线试转写入口）。
 
 所有采集均为 best-effort：任一库缺失或异常都降级为 ``available: False``，绝不抛出异常阻断主链路。
 """
@@ -11,15 +14,26 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 
 from web.dependencies import get_app_instance, logger
 
 router = APIRouter()
+
+# —— 语音转写（TinyASR）常量 ——
+ASR_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+ASR_INSTALL_HINT = "bash scripts/setup_tinyasr.sh"
+_ASR_AUDIO_EXTS = {
+    ".amr", ".mp3", ".wav", ".opus", ".ogg", ".m4a", ".aac",
+    ".flac", ".webm", ".mp4", ".silk", ".pcm",
+}
 
 # rerank 配置缓存（config 改动需重启才生效，60s 刷新足够）
 _RERANK_CFG_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
@@ -182,6 +196,93 @@ def _collect_rerank() -> dict[str, Any]:
         }
 
 
+def _get_asr_poller_cfg(config: Any = None):
+    """取语音转写所在的 poller 配置与整份配置：优先显式入参 → 运行期单例 → 磁盘。"""
+    cfg = config
+    if cfg is None:
+        import web.api as _api
+
+        # _get_cfg 自身不抛异常：配置缺失/解析失败时返回 None
+        cfg = _api._get_cfg()
+    return getattr(cfg, "poller", None), cfg
+
+
+def collect_asr_status(config: Any = None) -> dict[str, Any]:
+    """汇总语音转写（TinyASR）配置、依赖体检与各平台开关。
+
+    模型状态页（``/api/models/status``）与仪表盘能力胶囊（``/api/status``）共用本函数，
+    避免两处口径分叉。配置畸形等异常降级为 ``state=error``，不抛出。
+    """
+    try:
+        from src.asr.tinyasr import check_environment
+
+        poller, cfg = _get_asr_poller_cfg(config)
+        root_enabled = bool(getattr(poller, "voice_asr_enabled", False))
+        lang = getattr(poller, "voice_asr_lang", "zh") or "zh"
+        timeout = int(getattr(poller, "voice_asr_timeout_seconds", 60) or 60)
+        model_dir = getattr(poller, "voice_asr_model_dir", "") or ""
+        cli_path = getattr(poller, "voice_asr_cli_path", "") or ""
+
+        # 各平台 poller 的开关（Web 保存时已同步写入所有平台，这里只读展示）
+        platforms: dict[str, bool] = {}
+        for p in getattr(cfg, "platforms", None) or []:
+            pid = getattr(p, "id", "")
+            pp = getattr(p, "poller", None)
+            if pid and pp is not None:
+                platforms[pid] = bool(getattr(pp, "voice_asr_enabled", False))
+                model_dir = model_dir or (getattr(pp, "voice_asr_model_dir", "") or "")
+                cli_path = cli_path or (getattr(pp, "voice_asr_cli_path", "") or "")
+        if not platforms:
+            platforms = {"dingtalk": root_enabled}
+        enabled = root_enabled or any(platforms.values())
+
+        env = check_environment(model_dir or None, cli_path)
+        ready = bool(env["ready"])
+        if not enabled:
+            state = "disabled"
+        elif ready:
+            state = "ready"
+        else:
+            state = "not_ready"
+        return {
+            "available": True,
+            "enabled": enabled,
+            "state": state,
+            "ready": ready,
+            "model": "TinyASR zh（INT4 Zipformer）",
+            "runtime": "本地 Rust CLI + ffmpeg（离线，无需联网）",
+            "lang": lang,
+            "timeout_seconds": timeout,
+            "model_dir": env["model_dir"],
+            "checks": env["checks"],
+            "missing": env["missing"],
+            "size_bytes": env["size_bytes"],
+            "platforms": platforms,
+            "install_hint": ASR_INSTALL_HINT,
+            "max_upload_bytes": ASR_MAX_UPLOAD_BYTES,
+        }
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        logger.debug("收集语音转写状态失败: %s", e)
+        return {
+            "available": False,
+            "enabled": False,
+            "state": "error",
+            "ready": False,
+            "model": "TinyASR zh（INT4 Zipformer）",
+            "runtime": "本地 Rust CLI + ffmpeg（离线，无需联网）",
+            "lang": "zh",
+            "timeout_seconds": 60,
+            "model_dir": "",
+            "checks": {},
+            "missing": [],
+            "size_bytes": 0,
+            "platforms": {},
+            "install_hint": ASR_INSTALL_HINT,
+            "max_upload_bytes": ASR_MAX_UPLOAD_BYTES,
+            "message": str(e),
+        }
+
+
 def _collect_process() -> dict[str, Any]:
     """当前 web 进程的资源占用（托管的模型与该进程同生命周期）。"""
     try:
@@ -314,16 +415,18 @@ def _collect_system() -> dict[str, Any]:
 
 @router.get("/api/models/status")
 async def models_status():
-    """本地重排 + 嵌入模型状态与实时资源占用快照。"""
+    """本地重排 + 嵌入 + 语音转写模型状态与实时资源占用快照。"""
     try:
         embedding = await run_in_threadpool(_collect_embedding)
         rerank = await run_in_threadpool(_collect_rerank)
+        asr = await run_in_threadpool(collect_asr_status)
         system = await run_in_threadpool(_collect_system)
         system["gpu"] = await run_in_threadpool(_collect_gpu)
         return {
             "timestamp": int(time.time() * 1000),
             "embedding": embedding,
             "rerank": rerank,
+            "asr": asr,
             "system": system,
         }
     except Exception as e:  # noqa: BLE001
@@ -331,3 +434,91 @@ async def models_status():
         from fastapi import HTTPException
 
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.post("/api/asr/test")
+async def asr_test(request: Request, file: UploadFile = File(...)):
+    """在线试转写：上传一段音频（≤10MB），返回 TinyASR 转写文本与耗时。
+
+    模型状态页「试转写」按钮的后端。复用 ``src.asr.tinyasr.transcribe_voice_file``，
+    与真实语音消息走同一条 ffmpeg + tinyasr-cli 链路；临时文件用完即删。
+    """
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            # multipart 外壳有几十 KB 开销，留 64KB 余量，真正体积由下方读取后精确判断
+            if int(content_length) > ASR_MAX_UPLOAD_BYTES + 64 * 1024:
+                return JSONResponse(
+                    status_code=413,
+                    content={"success": False, "error": "音频文件过大（最大 10MB）"},
+                )
+        except ValueError:
+            pass
+
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in _ASR_AUDIO_EXTS:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "error": f"不支持的音频格式: {suffix or '未知'}"
+                         f"（支持 {', '.join(sorted(_ASR_AUDIO_EXTS))}）",
+            },
+        )
+
+    contents = await file.read(ASR_MAX_UPLOAD_BYTES + 1)
+    if len(contents) > ASR_MAX_UPLOAD_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={"success": False, "error": "音频文件过大（最大 10MB）"},
+        )
+    if not contents:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "音频文件为空"},
+        )
+
+    def _work() -> dict[str, Any]:
+        from src.asr.tinyasr import check_environment, transcribe_voice_file
+
+        poller, _cfg = _get_asr_poller_cfg()
+        model_dir = getattr(poller, "voice_asr_model_dir", "") or None
+        cli_path = getattr(poller, "voice_asr_cli_path", "") or ""
+        lang = getattr(poller, "voice_asr_lang", "zh") or "zh"
+        timeout = float(getattr(poller, "voice_asr_timeout_seconds", 60) or 60)
+
+        env = check_environment(model_dir, cli_path)
+        if not env["ready"]:
+            missing = "、".join(env["missing"]) or "依赖"
+            return {
+                "success": False,
+                "error": f"语音转写尚未就绪（缺少 {missing}），请在服务器运行 {ASR_INSTALL_HINT}",
+            }
+
+        tmp_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                tmp.write(contents)
+                tmp_path = tmp.name
+            started = time.monotonic()
+            text = transcribe_voice_file(
+                tmp_path, lang=lang, model_dir=model_dir,
+                cli_path=cli_path, timeout=timeout,
+            )
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+        finally:
+            if tmp_path:
+                Path(tmp_path).unlink(missing_ok=True)
+        return {
+            "success": True,
+            "text": text,
+            "elapsed_ms": elapsed_ms,
+            "bytes": len(contents),
+            "filename": file.filename or "",
+        }
+
+    try:
+        return await run_in_threadpool(_work)
+    except (OSError, RuntimeError, ValueError) as e:
+        logger.warning("在线试转写失败: %s", e)
+        return {"success": False, "error": str(e)}

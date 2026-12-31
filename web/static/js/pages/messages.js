@@ -19,8 +19,26 @@ let _msgSelected = {};
  *        来自后端 image_path 字段（JSON 格式）。命中映射时把 🖼️ Image(img_key:xxx) 渲染为
  *        真图 <img>，未命中才降级为带说明的占位符。
  */
-function renderMsgContent(raw, imagePathMap) {
+function renderMsgContent(raw, imagePathMap, msgType) {
     const s = cleanContentNoise((raw || '').trim());
+
+    // 0) 语音消息：TinyASR 转写结果渲染成独立引用块（与普通正文区分）
+    const asrIdx = s.indexOf('[语音转写]');
+    if (asrIdx !== -1 && s.indexOf('<card') === -1) {
+        const before = s.slice(0, asrIdx).trim();
+        const transcript = s.slice(asrIdx + '[语音转写]'.length).trim();
+        const beforeHtml = before ? _renderText(before) : '';
+        const body = transcript
+            ? escapeHtml(transcript).replace(/\n/g, '<br>')
+            : '<span class="msg-voice-asr-empty">（未识别到有效语音）</span>';
+        return `${beforeHtml}<div class="msg-voice-asr"><div class="msg-voice-asr-label">🎙 语音转写</div><div class="msg-voice-asr-text">${body}</div></div>`;
+    }
+    // 0.1) 没有转写文本的语音消息（转写失败 / 关闭转写 / 历史数据）：给弱提示，避免气泡空白
+    if (String(msgType || '').toLowerCase() === 'voice') {
+        const rest = s ? _renderText(s) : '';
+        return `${rest}<div class="msg-voice-asr msg-voice-asr--empty"><span class="msg-voice-asr-label">🎙 语音</span><span class="msg-voice-asr-empty">未转写</span></div>`;
+    }
+
     if (!s) return '';
 
     // 0) 兼容历史 OCR 格式：「【图片内容】\n{ocr_text}」（旧版后端未用 <card> 包裹）。
@@ -517,7 +535,7 @@ async function renderThread(chatId, conversations) {
         if (g._merge) {
             // ★ 合并模式：图片 + 文字指令 → 一个气泡
             const imgUrl = g.img.image_url || '';
-            const txtContent = renderMsgContent(g.text.content, g.text.image_path_map);
+            const txtContent = renderMsgContent(g.text.content, g.text.image_path_map, g.text.msg_type);
             // 图片部分
             if (imgUrl) {
                 mediaBadge = '<span class="media-badge">📷 图片</span> ';
@@ -533,11 +551,11 @@ async function renderThread(chatId, conversations) {
             }
             // 文字：如果有实际指令文本则追加；如果只是"识别图片内容"之类就省略或弱化
             const caption = (g.text.content || '').replace(/\s/g, '') === '识别图片内容' ? '' : txtContent;
-            const ocrHint = (g.img.content && /\[图片识别中/.test(g.img.content)) ? '' : renderMsgContent(g.img.content, g.img.image_path_map);
+            const ocrHint = (g.img.content && /\[图片识别中/.test(g.img.content)) ? '' : renderMsgContent(g.img.content, g.img.image_path_map, g.img.msg_type);
             bubbleContent = `${mediaBadge}${ocrHint}${caption ? '<div class="merged-caption">' + escapeHtml(caption) + '</div>' : ''}`;
         } else {
             // ★ 普通单条消息
-            const content = renderMsgContent(m.content, m.image_path_map);
+            const content = renderMsgContent(m.content, m.image_path_map, m.msg_type);
             const isImageMsg = !!(m.image_url);
             if (isImageMsg) {
                 mediaBadge = '<span class="media-badge">📷 图片</span> ';

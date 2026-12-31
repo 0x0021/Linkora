@@ -130,6 +130,12 @@ async def status():
         # H1-2026-08-08：DWS 身份解析涉及 subprocess CLI，移出事件循环到 worker 线程
         user_name = await run_in_threadpool(_resolve_user_name)
 
+        # 语音转写（TinyASR）就绪状态：仪表盘能力胶囊展示用，与模型状态页同一口径。
+        # collect_asr_status 内部已收窄异常并降级，这里无需再包 try。
+        from web.routers.models import collect_asr_status
+
+        asr_status = await run_in_threadpool(collect_asr_status, config)
+
         # 平台级健康状态（轻量，不额外调用 CLI）
         platforms_status: dict = {}
         try:
@@ -167,6 +173,8 @@ async def status():
                 "embedding_model": config.embedding.model,
                 "rerank_enabled": config.llm.advanced.rerank_enabled,
                 "rerank_model": config.llm.advanced.rerank_model,
+                "voice_asr_enabled": bool(asr_status.get("enabled", False)),
+                "voice_asr_ready": bool(asr_status.get("ready", False)),
                 "tools_count": len(config.tools.available),
             },
             "stats": {

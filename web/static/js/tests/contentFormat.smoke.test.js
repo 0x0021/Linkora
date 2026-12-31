@@ -41,6 +41,19 @@ describe('core/util.js 消息内容清洗', () => {
     expect(out).not.toContain('download-media');
   });
 
+  it('voice 转写：有 [语音转写] 时以 🎙 展示转写文本，不再保留 [语音] 占位', () => {
+    const raw =
+      '[语音消息](mediaId=@lR_PJw1Ez5NamV8AALAgx4w9F9kJnAakTYkNbXgA) 注意：如需下载使用dws chat message download-media命令下载\n' +
+      '[本地文件] data/recv_files/dingtalk/x/voice.amr\n' +
+      '[语音转写] 明天下午三点开会，请把方案发我';
+    const out = window.cleanMsgPreview(raw, 'voice');
+    expect(out).toContain('🎙');
+    expect(out).toContain('明天下午三点开会，请把方案发我');
+    expect(out).not.toContain('[语音]');
+    expect(out).not.toContain('[语音转写]');
+    expect(out).not.toContain('mediaId');
+  });
+
   it('video：mediaId/fileName/url + 本地文件路径 → [视频]', () => {
     const raw =
       '[视频消息](mediaId=@lQbPKHamnKNBPhsAALCTpktEcHivBApeC42MY9kA) fileName=video url: @lQbPKHamnKNBPhsAALCTpktEcHivBApeC42MY9kA 注意：如需下载使用dws chat message download-media命令下载\n' +

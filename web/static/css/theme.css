@@ -8649,3 +8649,56 @@ a.gh-link:hover svg {
 .onboarding-title { font-size: 1.2rem; margin-bottom: 0.5rem; }
 .onboarding-desc { font-size: 0.9rem; color: var(--text-secondary, #666); line-height: 1.6; margin-bottom: 1.25rem; }
 .onboarding-actions .btn { min-width: 120px; }
+
+/* ==========================================
+   语音消息转写块（TinyASR）
+   ========================================== */
+.msg-voice-asr {
+    margin-top: 4px;
+    padding: 6px 10px 7px;
+    border-left: 3px solid var(--brand-primary, #4f46e5);
+    background: var(--bg-secondary, #f8fafc);
+    border-radius: 0 8px 8px 0;
+    max-width: 460px;
+    font-size: 0.84rem;
+    line-height: 1.55;
+    color: var(--text-primary, #1e293b);
+    white-space: normal;
+}
+.msg-voice-asr-label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--brand-primary, #4f46e5);
+    margin-bottom: 2px;
+}
+.msg-voice-asr-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.msg-voice-asr--empty {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border-left-color: var(--border-color, #e2e8f0);
+    padding: 4px 10px;
+    color: var(--text-muted, #94a3b8);
+}
+.msg-voice-asr--empty .msg-voice-asr-label {
+    color: var(--text-secondary, #64748b);
+    margin-bottom: 0;
+}
+.msg-voice-asr-empty {
+    font-size: 0.76rem;
+    color: var(--text-secondary, #64748b);
+}
+[data-theme="dark"] .msg-voice-asr {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-primary, #e2e8f0);
+}
+[data-theme="dark"] .msg-voice-asr--empty {
+    border-left-color: rgba(255, 255, 255, 0.12);
+}

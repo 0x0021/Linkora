@@ -61,6 +61,12 @@ class ConfigUpdate(BaseModel):
     poller_skip_notification_patterns: list[str] | None = None
     poller_image_ocr_enabled: bool | None = None
     poller_image_temp_dir: str | None = None
+    # 语音转写（TinyASR 本地语音模型）：保存时同步写入所有平台 poller
+    poller_voice_asr_enabled: bool | None = None
+    poller_voice_asr_lang: str | None = None
+    poller_voice_asr_timeout_seconds: int | None = None
+    poller_voice_asr_model_dir: str | None = None
+    poller_voice_asr_cli_path: str | None = None
     poller_list_all_empty_alert_rounds: int | None = None
     poller_target_org_corp_id: str | None = None
     # LLM 配置

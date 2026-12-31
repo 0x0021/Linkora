@@ -511,11 +511,21 @@ async function loadDashboardData(showSkeleton = true, retryCount = 0) {
             const toolsHint = (toolsCount != null)
                 ? `内置 ${toolsCount} 个技能/工具，对话时可被模型调用（读文档、发审批、查日程…）`
                 : '工具数未上报';
+            // 语音转写（TinyASR）：与模型状态页同一口径，未就绪/未启用一眼可见，点击跳模型状态页
+            const asrEnabled = cfg.voice_asr_enabled === true;
+            const asrReady = cfg.voice_asr_ready === true;
+            const asrValue = !asrEnabled ? '未启用' : (asrReady ? 'TinyASR 就绪' : '模型未就绪');
+            const asrHint = !asrEnabled
+                ? '语音转写未启用：可在「系统配置 → 轮询高级 → 语音转写」开启'
+                : (asrReady
+                    ? '语音消息本地转文字已就绪（TinyASR，离线）；点击查看模型状态'
+                    : '语音转写已开启但模型或依赖未就绪；点击查看模型状态与安装命令');
             const chips = [
                 { ic: 'fa-circle-play', label: '运行模式', value: cfg.dry_run ? 'Dry Run' : '正常', tone: cfg.dry_run ? 'warn' : 'ok', hint: dryRunHint },
                 { ic: 'fa-microchip', label: 'LLM', value: llmModel, title: llmModel, hint: llmHint },
                 { ic: 'fa-cubes', label: '嵌入', value: embValue, title: embValue, tone: cfg.embedding_enabled ? '' : 'warn', hint: embHint },
                 { ic: 'fa-sort-amount-down', label: '重排', value: rerankValue, title: rerankValue, tone: cfg.rerank_enabled ? '' : 'muted', hint: rerankHint },
+                { ic: 'fa-microphone-lines', label: '语音', value: asrValue, title: asrValue, tone: asrEnabled ? (asrReady ? '' : 'warn') : 'muted', hint: asrHint, dataId: 'voice-tile' },
                 { ic: 'fa-arrows-rotate', label: '轮询', value: cfg.poll_interval != null ? cfg.poll_interval + 's' : '-', hint: pollHint },
                 { ic: 'fa-shield-halved', label: '熔断', value: trippedCount > 0 ? trippedCount + ' 个' : '正常', tone: trippedCount > 0 ? 'warn' : 'ok', hint: tripHint },
                 // 「工具」与「配置自检」合并：注册数与白名单一致性是同一件事的两面，
@@ -528,6 +538,11 @@ async function loadDashboardData(showSkeleton = true, retryCount = 0) {
                     <span class="ov-chip-label">${c.label}</span>
                     <span class="ov-chip-value${c.tone ? ' ' + c.tone : ''}"${c.title ? ` title="${escapeHtml(String(c.title))}"` : ''}>${escapeHtml(String(c.value))}</span>
                 </div>`).join('');
+            const voiceTile = document.getElementById('voice-tile');
+            if (voiceTile) {
+                voiceTile.classList.add('is-clickable');
+                voiceTile.addEventListener('click', () => switchPage('models'));
+            }
         }
 
         // Update user name

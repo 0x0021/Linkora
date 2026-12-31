@@ -1765,6 +1765,39 @@
                                     </div>
 
                                 </div>
+                                <div class="sub-section" id="cfg-voice-asr-section">
+                                    <h4 class="sub-title">语音转写 <span class="sub-hint">同事发语音消息自动转文字，让 AI 听懂并回复（TinyASR 本地模型，离线运行）</span></h4>
+                                    <div class="form-row toggle-row-inline">
+                                        <div class="toggle-item">
+                                            <label>启用语音转写</label>
+                                            <label class="toggle"><input type="checkbox" id="cfg-voice-asr-enabled"><span class="toggle-slider"></span></label>
+                                            <span class="toggle-label">关闭则跳过语音消息</span>
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label>识别语言</label>
+                                            <select class="form-control" id="cfg-voice-asr-lang">
+                                                <option value="zh">中文简体 (zh)</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label>单步超时（秒）</label>
+                                            <input type="number" class="form-control" id="cfg-voice-asr-timeout" min="5" max="300" step="5">
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label>模型目录 <span class="sub-hint">留空 = data/models/tinyasr</span></label>
+                                            <input type="text" class="form-control" id="cfg-voice-asr-model-dir" placeholder="data/models/tinyasr">
+                                        </div>
+                                        <div class="form-group">
+                                            <label>TinyASR CLI 路径 <span class="sub-hint">留空 = 模型目录/tinyasr-cli</span></label>
+                                            <input type="text" class="form-control" id="cfg-voice-asr-cli-path" placeholder="自动">
+                                        </div>
+                                    </div>
+                                    <p class="sub-hint">首次使用需在服务器执行 <code>bash scripts/setup_tinyasr.sh</code> 准备模型与本地程序（并安装系统 <code>ffmpeg</code>）；保存后同步生效于钉钉 / 飞书 / 企微各平台。就绪状态与在线试转写见「模型状态」页。</p>
+                                </div>
                             </div>
                         </div>
 
@@ -2895,7 +2928,7 @@
                         </div>
                         <div data-page-node-id="47GR0pMumugVUb33mrIomt">
                             <h2 class="page-header-title" data-page-node-id="dEjplZAhVTZlSCYjEbsFv5">模型状态</h2>
-                            <p class="page-header-desc" data-page-node-id="R4aJv8VwKDdHPLNBBVYwDS">本地重排（rerank）与嵌入（embedding）模型实时状态与资源占用</p>
+                            <p class="page-header-desc" data-page-node-id="R4aJv8VwKDdHPLNBBVYwDS">本地重排（rerank）、嵌入（embedding）与语音转写（TinyASR）模型实时状态与资源占用</p>
                         </div>
                     </div>
                     <div class="page-header-actions" data-page-node-id="HiBL9gT8g4xQxc0cuKokHr">

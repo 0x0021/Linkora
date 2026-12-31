@@ -28,6 +28,12 @@ const CFG_TOOLTIPS = {
     'cfg-poll-mark-read': '处理后标为已读',
     'cfg-image-ocr-enabled': '截图自动OCR转文字',
     'cfg-image-temp-dir': 'OCR临时图片目录',
+    // 语音转写（TinyASR）
+    'cfg-voice-asr-enabled': '语音消息自动转文字',
+    'cfg-voice-asr-lang': '语音识别语言码',
+    'cfg-voice-asr-timeout': '单步转写超时(秒)',
+    'cfg-voice-asr-model-dir': '模型目录(留空默认)',
+    'cfg-voice-asr-cli-path': 'CLI路径(留空自动)',
     'cfg-poll-merge': '多会话消息合并窗口',
     'cfg-poll-history-window': '历史消息拉取窗口',
     'cfg-poll-max-msg-ids': '已处理消息ID缓存上限',
@@ -169,6 +175,11 @@ async function loadConfigPage() {
     _setVal('cfg-poll-skip-patterns', (data.poller?.skip_notification_patterns || []).join('\n'));
     _setChk('cfg-image-ocr-enabled', data.poller?.image_ocr_enabled !== false);
     _setVal('cfg-image-temp-dir', data.poller?.image_temp_dir || './data/tmp_images');
+    _setChk('cfg-voice-asr-enabled', data.poller?.voice_asr_enabled !== false);
+    _setVal('cfg-voice-asr-lang', data.poller?.voice_asr_lang || 'zh');
+    _setVal('cfg-voice-asr-timeout', data.poller?.voice_asr_timeout_seconds ?? 60);
+    _setVal('cfg-voice-asr-model-dir', data.poller?.voice_asr_model_dir || '');
+    _setVal('cfg-voice-asr-cli-path', data.poller?.voice_asr_cli_path || '');
 
     // LLM 配置
     _setVal('cfg-llm-provider', data.llm?.provider || 'openai-compatible');
@@ -307,6 +318,12 @@ async function saveConfig() {
         poller_skip_msg_types: document.getElementById('cfg-poll-skip-types').value.split('\n').map(w => w.trim()).filter(w => w) || undefined,
         poller_skip_notification_patterns: document.getElementById('cfg-poll-skip-patterns').value.split('\n').map(w => w.trim()).filter(w => w) || undefined,
         poller_image_ocr_enabled: document.getElementById('cfg-image-ocr-enabled').checked,
+        // 语音转写（TinyASR）：后端会同步写入所有平台 poller
+        poller_voice_asr_enabled: document.getElementById('cfg-voice-asr-enabled').checked,
+        poller_voice_asr_lang: (document.getElementById('cfg-voice-asr-lang').value || 'zh'),
+        poller_voice_asr_timeout_seconds: parseInt(document.getElementById('cfg-voice-asr-timeout').value, 10) || 60,
+        poller_voice_asr_model_dir: (document.getElementById('cfg-voice-asr-model-dir').value || '').trim(),
+        poller_voice_asr_cli_path: (document.getElementById('cfg-voice-asr-cli-path').value || '').trim(),
         // LLM 配置
         llm_provider: document.getElementById('cfg-llm-provider').value.trim() || undefined,
         llm_model: document.getElementById('cfg-llm-model').value.trim() || undefined,

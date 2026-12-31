@@ -44,16 +44,52 @@ def _resolve_paths(
     return base, cli, base / "zh.tzf", base / "silero_vad.onnx"
 
 
+def check_environment(
+    model_dir: str | Path | None = None,
+    cli_path: str = "",
+) -> dict:
+    """体检转写依赖是否齐备（只读探测，不联网、不抛异常）。
+
+    Returns:
+        ``{"ready", "checks": {"ffmpeg", "cli", "model", "vad"},
+        "missing": [...], "model_dir", "cli_path", "size_bytes"}``
+    """
+    base, cli, asr, vad = _resolve_paths(model_dir, cli_path)
+    ffmpeg_ok = shutil.which("ffmpeg") is not None
+    if "/" in str(cli):
+        cli_ok = cli.is_file()
+    else:
+        cli_ok = shutil.which(str(cli)) is not None
+    checks = {
+        "ffmpeg": ffmpeg_ok,
+        "cli": cli_ok,
+        "model": asr.is_file(),
+        "vad": vad.is_file(),
+    }
+    missing = [name for name, ok in checks.items() if not ok]
+    size_bytes = 0
+    for path in (asr, vad, base / "tinypar.tpar"):
+        try:
+            if path.is_file():
+                size_bytes += path.stat().st_size
+        except OSError:
+            pass
+    return {
+        "ready": not missing,
+        "checks": checks,
+        "missing": missing,
+        "model_dir": str(base),
+        "cli_path": str(cli),
+        "size_bytes": size_bytes,
+    }
+
+
 def is_tinyasr_ready(
     model_dir: str | Path | None = None,
     cli_path: str = "",
 ) -> bool:
     """检查转写所需的可执行文件、模型与 ffmpeg 是否齐备（不做网络/编译）。"""
-    if shutil.which("ffmpeg") is None:
-        return False
-    base, cli, asr, vad = _resolve_paths(model_dir, cli_path)
-    cli_ok = cli.is_file() if "/" in str(cli) else shutil.which(str(cli)) is not None
-    return bool(cli_ok and asr.is_file() and vad.is_file() and base.is_dir())
+    return bool(check_environment(model_dir, cli_path)["ready"])
 
 
 def transcribe_voice_file(

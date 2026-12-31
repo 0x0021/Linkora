@@ -193,3 +193,40 @@ describe('sanitizeUrl 协议白名单（单一真源）', () => {
     expect(S()(123)).toBeNull();
   });
 });
+
+describe('renderMsgContent 语音转写块（TinyASR）', () => {
+  const R = () => window.Linkora.renderMsgContent;
+
+  it('转写文本渲染为独立引用块，内容转义且保留换行', () => {
+    const html = R()('[语音转写] 明天开会\n带上<b>方案</b>', undefined, 'voice');
+    expect(html).toContain('msg-voice-asr');
+    expect(html).toContain('语音转写');
+    expect(html).toContain('明天开会');
+    expect(html).toContain('&lt;b&gt;方案&lt;/b&gt;');
+    expect(html).not.toContain('<b>');
+    expect(html).toContain('<br>');
+  });
+
+  it('原始语音占位符被剥离，只留转写块', () => {
+    const raw = '[语音消息](mediaId=@lR_x) 注意：如需下载使用dws chat message download-media命令下载\n[语音转写] 收到，我看看';
+    const html = R()(raw, undefined, 'voice');
+    expect(html).toContain('收到，我看看');
+    expect(html).not.toContain('mediaId');
+    expect(html).not.toContain('download-media');
+  });
+
+  it('语音消息无转写文本时展示弱提示「未转写」', () => {
+    const empty = R()('', undefined, 'voice');
+    expect(empty).toContain('msg-voice-asr--empty');
+    expect(empty).toContain('未转写');
+    const raw = R()('[语音消息](mediaId=@lR_x)', undefined, 'voice');
+    expect(raw).toContain('未转写');
+    expect(raw).not.toContain('mediaId');
+  });
+
+  it('普通文本不受影响（不误判为语音）', () => {
+    const html = R()('明天开会', undefined, 'text');
+    expect(html).not.toContain('msg-voice-asr');
+    expect(html).toContain('明天开会');
+  });
+});

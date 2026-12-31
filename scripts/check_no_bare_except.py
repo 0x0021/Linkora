@@ -49,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # 历次基线：647（grep 粗数，含具体异常虚高）→ 640（AST 精确，2026-10-05）→
 # 639（draft_repo 收窄 except Exception 为 sqlite3.Error）→
 # 638（engine_mixins_base 收窄 playwright 探测为 (ImportError, ValueError)）；
-# 636（审批转交重构：钉钉/纷享/防编造兜底新增代码全部用具体异常元组，净减 2）。
+# 636（审批转交重构：新增代码全部用具体异常元组，净减 2）。
 BARE_EXCEPT_BASELINE = 636
 
 # 静默吞噬基线（SILENT 类：既无日志、也无 re-raise）。

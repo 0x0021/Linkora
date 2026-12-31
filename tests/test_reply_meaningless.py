@@ -119,11 +119,11 @@ def test_degraded_dot_reply_retried_then_normal_reply_sent():
     agent = _make_agent()
     agent.client = _FakeClient([
         _resp(content="."),                       # 退化输出
-        _resp(content="好的，已把待办转给冯云飞。"),  # 重试后正常
+        _resp(content="好的，我这就处理。"),  # 重试后正常
     ])
     reply = agent.process_message(_msg(), history=[])
     assert agent.client.calls == 2, "应纠正重试一次"
-    assert reply.text == "好的，已把待办转给冯云飞。"
+    assert reply.text == "好的，我这就处理。"
     # messages 里应含专属纠正提示（而非防复述提示）
     assert any(
         "没有任何实质内容" in m.get("content", "")

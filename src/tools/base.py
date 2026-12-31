@@ -241,6 +241,10 @@ class ToolRouter:
         """返回所有「技能自动包装」来源的工具名（有意绕过白名单）。"""
         return {n for n, s in self._availability_sources.items() if s == "skill"}
 
+    def get_private_sourced_tools(self) -> set[str]:
+        """返回私有扩展（source='private'，本地/私有部署模块）注册的工具名。"""
+        return {n for n, s in self._availability_sources.items() if s == "private"}
+
     def compute_whitelist_drift(self, whitelist: set[str]) -> dict:
         """计算白名单漂移（供启动自检 / Web 端点使用）。
 
@@ -251,13 +255,15 @@ class ToolRouter:
         """
         registered = set(self._tools.keys())
         skill_tools = self.get_skill_sourced_tools()
-        missing_in_whitelist = sorted((registered - whitelist) - skill_tools)
+        private_tools = self.get_private_sourced_tools()
+        missing_in_whitelist = sorted((registered - whitelist) - skill_tools - private_tools)
         return {
             "registered_count": len(registered),
             "whitelist_count": len(whitelist),
             "missing_in_whitelist": missing_in_whitelist,
             "stale_in_whitelist": sorted(whitelist - registered),
             "skill_auto_wrapped": sorted(skill_tools),
+            "private_auto_wrapped": sorted(private_tools),
         }
 
     def unregister(self, name: str) -> None:
@@ -579,3 +585,39 @@ class ToolRouter:
             if not sess:
                 self._confirmations.pop(session, None)
             return pending
+
+    def replay_pending_confirmation(self, session: str) -> ToolCallResult | None:
+        """用户回复「确认」后直接核销并执行该会话最近一条待确认操作。
+
+        背景：待确认参数只存在内存里，跨轮次后 LLM 拿不到上轮的 confirm_token，
+        仅靠 LLM 再次调用工具会反复停在 confirm_required。用户在会话里明确回复
+        确认时，由链路入口（src.llm.confirmation_replay）直接调用本方法执行。
+
+        - 只取最近发起且未过期的一条；没有待确认项返回 None（调用方走正常流程）；
+        - 过期项顺手清理；工具已不可用时返回失败结果，不抛异常。
+        """
+        now = time.time()
+        pending: PendingConfirmation | None = None
+        with self._confirm_lock:
+            sess = self._confirmations.get(session)
+            if not sess:
+                return None
+            for token in [t for t, p in sess.items() if p.expires_at < now]:
+                sess.pop(token, None)
+            if not sess:
+                self._confirmations.pop(session, None)
+                return None
+            latest = max(sess, key=lambda t: sess[t].expires_at)
+            pending = sess.pop(latest)
+            if not sess:
+                self._confirmations.pop(session, None)
+        tool = self._tools.get(pending.tool_name)
+        if tool is None or pending.tool_name not in self._available:
+            return ToolCallResult(
+                tool_name=pending.tool_name, args=pending.args, success=False,
+                result=None, error=f"待确认的工具 {pending.tool_name} 当前不可用",
+                duration_ms=0,
+            )
+        logger.info("[确认门控] 用户确认后重放待确认操作（工具=%s，会话=%s）",
+                    pending.tool_name, session or "<none>")
+        return self._run_tool(pending.tool_name, tool, pending.args, session)

@@ -497,10 +497,9 @@ def build_system_prompt_core(
         "没有实际调用工具时，不得声称已生成表单、已提交申请、已开通或已帮你处理，只能给出办理入口与步骤。"
         "【审批转交】对方要求把某个审批转交给某人（如「帮转给某某」「审批人离职了改成某某」"
         "「这个节点换人」）时，必须调用 transfer_approval 工具；不调用工具就回答「已转交」"
-        "「已改派」「转交成功」属于严重错误。钉钉 OA 传 system=dingtalk，纷享销客流程传 "
-        "system=fxiaoke。工具返回 confirm_required 时，先把 result.preview 内容给用户看并等对方"
-        "回复「确认」；对方确认后必须再次调用同一工具并传入 confirm_token 才会真正执行。"
-        "只有工具返回 status=success 才能说已转交，失败就如实说明 error 里的原因，不得粉饰。"
+        "「已改派」「转交成功」属于严重错误。工具返回 confirm_required 时，先把 result.preview "
+        "内容给用户看并等对方回复「确认」；对方确认后必须再次调用同一工具并传入 confirm_token "
+        "才会真正执行。只有工具返回 status=success 才能说已转交，失败就如实说明 error 里的原因。"
         "【硬性禁止】当【相关知识】已注入时，绝不能说「需要查询」「让我搜一下」「我先查查」"
         "「我需要检索」「待我搜索」「查一下知识库」等话术——检索已完成，你只需直接回答。"
         "\n【空-RAG三级处理规则 - 最高优先级】"
@@ -716,6 +715,20 @@ def build_system_prompt(
             style_norm = _normalize_style_prompt(style_prompt)[:200]
             if style_norm:
                 prompt += f"\n风格:{style_norm}"
+
+    # 本地私有扩展提示词（私有工具/系统的使用契约；公开仓无该模块则跳过）
+    try:
+        from src.private_ext import prompt_extra as _private_prompt_extra
+    except (ImportError, AttributeError):
+        _private_prompt_extra = None
+    if _private_prompt_extra is not None:
+        try:
+            _extra = _private_prompt_extra()
+        except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
+            logger.warning("private_ext.prompt_extra 调用失败", exc_info=True)
+            _extra = ""
+        if _extra:
+            prompt += "\n" + _extra
 
     # 承诺边界提醒：core 之后还有 few-shot（主人原话）/ 风格段，
     # 主人本人在真实对话里往往就是「行，我来做」的接活口吻，会把模型往回拽；

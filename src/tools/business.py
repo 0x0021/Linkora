@@ -46,16 +46,40 @@ def _to_items(unwrapped, limit: int = 50) -> dict:
     return {"count": 1, "items": [unwrapped]}
 
 
+def _private_approval_factories() -> dict:
+    """本地私有扩展：额外的审批系统 Provider 工厂表（公开仓不含实现，缺省为空）。"""
+    try:
+        from src.private_ext import approval_provider_factories
+    except (ImportError, AttributeError):
+        return {}
+    try:
+        return dict(approval_provider_factories())
+    except (RuntimeError, ValueError, TypeError, AttributeError):
+        logger.warning("private_ext.approval_provider_factories 调用失败", exc_info=True)
+        return {}
+
+
+def _patch_private_transfer_tool(tool) -> None:
+    """让本地私有扩展补充工具描述/参数 schema（如额外审批系统的 system 枚举）。"""
+    try:
+        from src.private_ext import patch_transfer_approval_tool
+    except (ImportError, AttributeError):
+        return
+    try:
+        patch_transfer_approval_tool(tool)
+    except (RuntimeError, ValueError, TypeError, AttributeError):
+        logger.warning("private_ext.patch_transfer_approval_tool 调用失败", exc_info=True)
+
+
 class TransferApprovalTool(BaseTool):
     name = "transfer_approval"
     display_name = "转交审批"
     short_description = (
-        "把审批任务转交给指定同事处理（如原审批人离职/休假），支持钉钉 OA 与纷享销客；"
+        "把审批任务转交给指定同事处理（如原审批人离职/休假），"
         "自动解析审批详情、校验目标人有效性，并返回带时间戳的真实转交结果"
     )
     description = (
         "将审批任务转交给指定人员，返回转交状态、目标人确认信息与时间戳。"
-        "钉钉 OA 传 system=dingtalk（默认）；纷享销客传 system=fxiaoke。"
         "必须真实调用本工具拿到 status=success 才能对用户说已转交，禁止凭空声称成功"
     )
     # 场景关键词统一维护在 IntentRegistry 的 domain.approval（单一真源）
@@ -84,34 +108,30 @@ class TransferApprovalTool(BaseTool):
                 "type": "string",
                 "description": "转交说明（可选，如：原审批人已离职，转交接手人处理）",
             },
-            "system": {
-                "type": "string",
-                "enum": ["dingtalk", "fxiaoke"],
-                "description": "审批所在系统：dingtalk=钉钉 OA（默认），fxiaoke=纷享销客 CRM。"
-                               "用户提到纷享/纷享销客/CRM 流程时传 fxiaoke",
-            },
         },
         "required": ["target_name"],
     }
 
-    #: 支持的审批系统（与 provider.platform 对应）
-    _SUPPORTED_SYSTEMS = ("dingtalk", "fxiaoke")
-
     def __init__(self, dws: DwsAdapter):
         self.dws = dws
+        _patch_private_transfer_tool(self)
 
     def _make_provider(self, system: str):
-        """按系统构造 ApprovalProvider（延迟导入避免加载工具模块即拉起 approval 包）。"""
-        if system == "fxiaoke":
-            from src.approval.fxiaoke import FXiaokeApprovalProvider
-            return FXiaokeApprovalProvider()
-        from src.approval.dingtalk import DingTalkApprovalProvider
-        return DingTalkApprovalProvider(self.dws)
+        """按系统构造 ApprovalProvider（延迟导入；额外系统由本地私有扩展提供）。"""
+        if system == "dingtalk":
+            from src.approval.dingtalk import DingTalkApprovalProvider
+            return DingTalkApprovalProvider(self.dws)
+        factory = _private_approval_factories().get(system)
+        if factory is None:
+            raise ValueError(f"不支持的审批系统：{system}")
+        return factory(self.dws)
 
-    @staticmethod
-    def _parse_system(args: dict) -> str:
+    @classmethod
+    def _parse_system(cls, args: dict) -> str:
         raw = str(args.get("system") or "dingtalk").strip().lower()
-        return raw if raw in ("dingtalk", "fxiaoke") else "dingtalk"
+        if raw == "dingtalk" or raw in _private_approval_factories():
+            return raw
+        return "dingtalk"
 
     def execute(self, args: dict) -> str | dict:
         target_name = (args.get("target_name") or "").strip()
@@ -131,7 +151,7 @@ class TransferApprovalTool(BaseTool):
         try:
             provider = self._make_provider(system)
         except (RuntimeError, OSError, ValueError) as e:
-            # 凭据/配置缺失（FxiaokeError 继承 RuntimeError）转明确错误
+            # 凭据/配置缺失（Provider 初始化异常）转明确错误
             return {"error": f"审批系统 {system} 初始化失败：{e}"}
 
         service = ApprovalTransferService(provider)
@@ -157,7 +177,7 @@ class TransferApprovalTool(BaseTool):
         title = (args.get("approval_title") or "").strip()
         remark = (args.get("remark") or "").strip()
         system = self._parse_system(args)
-        sys_prefix = "纷享销客审批" if system == "fxiaoke" else " OA 审批"
+        sys_prefix = " OA 审批" if system == "dingtalk" else "审批"
         try:
             from src.approval.service import ApprovalTransferService
             svc = ApprovalTransferService(self._make_provider(system))

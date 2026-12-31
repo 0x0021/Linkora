@@ -307,4 +307,18 @@ def register_builtin_tools(
                 # 后置钩子失败不影响工具注册，仅记录警告
                 logger.warning("[Tools] 后置钩子执行失败 (%s): %s", tool.name, e)
 
+    # 私有扩展工具（本地/私有部署模块，公开仓不含实现）：存在则追加注册
+    try:
+        from src.private_ext import register_private_tools
+    except (ImportError, AttributeError):
+        register_private_tools = None
+    if register_private_tools is not None and router.config.enabled:
+        try:
+            extra = register_private_tools(router, services)
+        except (RuntimeError, ValueError, TypeError, AttributeError, OSError, ImportError) as e:
+            logger.warning("[Tools] 私有扩展工具注册失败: %s", e)
+            extra = []
+        if extra:
+            registered.extend(extra)
+
     return registered

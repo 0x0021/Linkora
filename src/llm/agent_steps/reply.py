@@ -211,6 +211,14 @@ def process_message(
     agent._last_incoming_text = message.content if isinstance(message.content, str) else ""
     agent._last_sender_name = getattr(message, "sender_name", "") or ""
 
+    # 用户回复「确认」且本会话有未过期的待确认操作：直接核销并执行，返回真实结果。
+    # （对话历史不保存工具结果，跨轮次 LLM 拿不到 confirm_token，不能只靠 LLM 重调）
+    from src.llm.confirmation_replay import try_replay_confirmation
+    _replayed = try_replay_confirmation(agent, message)
+    if _replayed is not None:
+        return make_reply(agent, _replayed.text, False, "confirmation_replay",
+                          [_replayed.tool_name])
+
     stream_supported = detect_stream_support(agent, enable_stream)
 
     query_vec = agent._embed_message(message.content)

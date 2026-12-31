@@ -410,7 +410,13 @@ async function loadMessages() {
             ${items.map(c => {
                 const initial = (c.chat_name || c.chat_id || '?').trim().charAt(0);
                 const color = avatarColor(c.chat_id);
-                const preview = truncateText(c.last_message_preview || '（无消息内容）', 22);
+                const rawPreview = c.last_message_preview || '';
+                // 会话预览走与列表同一套清洗：剥掉 [语音消息](mediaId=...) 等原始占位，
+                // 语音有转写时显示 🎙 转写文本，避免侧栏露出 mediaId。
+                const cleanedPreview = (rawPreview && typeof cleanMsgPreview === 'function')
+                    ? cleanMsgPreview(rawPreview, 'text')
+                    : rawPreview;
+                const preview = truncateText(cleanedPreview || '（无消息内容）', 22);
                 const isOther = c.chat_type !== 'single' && c.chat_type !== 'group';
                 const checkedAttr = _msgBatchMode && _msgSelected[c.chat_id] ? ' checked' : '';
                 const batchCb = _msgBatchMode ? '<input type="checkbox" class="batch-checkbox" style="flex-shrink:0;margin-right:8px;" data-msg-chat-id="' + escapeHtml(c.chat_id) + '"' + checkedAttr + ' data-action="_msgOnCheck" data-args=\'["@el"]\' data-stop-propagation>' : '';

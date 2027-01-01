@@ -19,6 +19,13 @@ query-filters:
   # 防护回归由 tests/ 单测兜底（同 net.py 的处理模式）。
   - exclude:
       id: py/log-injection
+  # py/overly-large-range（medium，src/tts/text.py 的 emoji 正则）：
+  # TTS 文本清洗有意按宽 Unicode 区间（U+1F000–U+1FAFF、U+2600–U+27BF 等）
+  # 整体剥离符号/emoji 区字符——这些字符念不出声或念出来是乱码，多剥个别
+  # 生僻符号正是设计意图，不存在「意外匹配」风险。静态分析无法识别该意图，
+  # 故排除；回归由 tts 文本清洗单测兜底。
+  - exclude:
+      id: py/overly-large-range
 
 # src/utils/net.py 整体忽略：该文件的 SSRF 防护（解析一次 + 校验公网 + 钉死 IP +
 # 拒绝重定向）已自证有效，且由 tests/ 下 32 个 net 单测覆盖。CodeQL 默认不识别

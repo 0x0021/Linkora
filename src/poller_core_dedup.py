@@ -9,23 +9,27 @@ from src.models import Message
 from src.memory.platform_context import get_current_platform
 from src.poller_mixins_base import PollerMixinBase
 from src.im_adapter.errors import IMAdapterError
+from src.im_adapter.markdown_fix import convert_card_markup
 from src.self_identity import is_self_message as _check_self_message, normalize_name
 
 logger = logging.getLogger(__name__)
 
 
 def _norm_ws(text: str) -> str:
-    """归一化用于内容比较：去前导 markdown 标题符 + 空白归一化。
+    """归一化用于内容比较：卡片标记转 markdown、去前导标题符 + 空白归一化。
 
-    兼容两类真实格式差异，避免内容前缀 LIKE 失配：
+    兼容真实格式差异，避免内容前缀失配误判 AI 回复：
     1. AI 回复「发出时(\n) ↔ 钉钉 list-all 抓回时(空格)」；
-    2. extract_card_title 存库时「去 ## 头部 ↔ echo 保留 ## 头部」。
-    用于 _check_if_bot_message / _is_duplicate_self_message，防止 AI 自己的回复被
-    误判为 is_bot=0（伪真人消息）进而污染接管判定。
+    2. extract_card_title 存库时「去 ## 头部 ↔ echo 保留 ## 头部」；
+    3. 存库内容是发出前的 ``<card title="X">…</card>`` 原始标记，钉钉回声则是
+       markdown_fix 转换后的 ``**X**`` 标题段 + 正文（2027-01-02：天气卡片回复回声
+       因此被误判 is_bot=0 → 伪真人消息 → 触发真人在场闸门误抑制后续提问）。
+    用于 _check_if_bot_message / _is_duplicate_self_message。
     """
     if not text:
         return ""
-    t = re.sub(r'^#+\s*', '', text)  # 去前导 ## ### 标题符（与历史行为一致）
+    t = convert_card_markup(text)
+    t = re.sub(r'^#+\s*', '', t)  # 去前导 ## ### 标题符（与历史行为一致）
     return re.sub(r"\s+", " ", t).strip()
 
 

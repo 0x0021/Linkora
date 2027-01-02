@@ -271,3 +271,73 @@ class TestMaxNewMessageAgeDays:
         dup = DedupMixin()
         dup.config = SimpleNamespace(history_days=7)  # 缺 poll_new_message_max_age_hours
         assert dup._max_new_message_age_days() == 7.0
+
+
+# ============ 卡片标记回复回声去重（2027-01-02 回归） ============
+
+_RAW_CARD = (
+    '<card title="🌤 廊坊天气 · 今天">\n'
+    '**当前实况**：晴朗，1°C，体感 -2°C，湿度 24%，风速 8 km/h。\n'
+    '**今日气温**：-5°C ~ 3°C。\n\n'
+    '（详细多日预报服务暂不可用，如需明天或未来几天的天气请稍后再问我）\n'
+    '</card>。'
+)
+_ECHO_TEXT = (
+    '**🌤 廊坊天气 · 今天**  \n'
+    '**当前实况**：晴朗，1°C，体感 -2°C，湿度 24%，风速 8 km/h。  \n'
+    '**今日气温**：-5°C ~ 3°C。  \n'
+    '（详细多日预报服务暂不可用，如需明天或未来几天的天气请稍后再问我）  \n'
+    '。'
+)
+
+
+class TestCardMarkupEchoDedup:
+    """`<card title>` 富文本回复的钉钉回声不得被误判为真人消息。
+
+    事故：AI 存库内容是发出前的 `<card>` 原始标记，钉钉 list-all 抓回的回声是
+    markdown_fix 转换后的 `**标题**` 正文；旧 `_norm_ws` 不认 `<card>` → 前缀失配 →
+    回声按 is_bot=0 入库成「主人真人消息」→ 触发真人在场闸门，后续 10 分钟提问被静音。
+    """
+
+    @staticmethod
+    def _conn_with_reply():
+        import sqlite3
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            "CREATE TABLE messages (chat_id TEXT, msg_id TEXT, role TEXT, "
+            "is_bot INTEGER, content TEXT, timestamp TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO messages VALUES (?,?,?,?,?,?)",
+            ("c1", "f4ec32df-uuid", "assistant", 1, _RAW_CARD, "2027-01-02T17:48:30.485783"),
+        )
+        return conn
+
+    @staticmethod
+    def _echo_msg():
+        from datetime import datetime
+        msg = _make_msg("msgPuTTQdJqfZLWIqq", content=_ECHO_TEXT,
+                        sender_id="uid_001", sender_name="张三")
+        msg.chat_id = "c1"
+        msg.timestamp = datetime(2027, 1, 2, 17, 48, 30)
+        return msg
+
+    def test_norm_ws_equates_card_markup_with_rendered_echo(self):
+        from src.poller_core_dedup import _norm_ws
+        assert _norm_ws(_RAW_CARD)[:60] == _norm_ws(_ECHO_TEXT)[:60]
+
+    def test_card_reply_echo_classified_as_bot(self):
+        dup = FakeDedup()
+        store = MagicMock()
+        store.conv_conn.return_value = self._conn_with_reply()
+        dup.store = store
+        assert dup._check_if_bot_message(self._echo_msg()) is True
+
+    def test_card_reply_echo_not_saved_twice(self):
+        dup = FakeDedup()
+        store = MagicMock()
+        store.conv_conn.return_value = self._conn_with_reply()
+        dup.store = store
+        assert dup._is_duplicate_self_message(self._echo_msg()) is True
+

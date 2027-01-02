@@ -16,12 +16,12 @@ class TestGeocodeCache:
     def test_none_not_cached(self, monkeypatch):
         calls = {"n": 0}
 
-        def fake_nominatim(city, timeout):
+        def fake_datav(city, timeout):
             calls["n"] += 1
             return None
 
-        monkeypatch.setattr(weather_mod, "_geocode_nominatim", fake_nominatim)
-        monkeypatch.setattr(weather_mod, "_geocode_open_meteo", lambda c, t: None)
+        monkeypatch.setattr(weather_mod, "_geocode_amap", lambda c, t: None)
+        monkeypatch.setattr(weather_mod, "_geocode_datav", fake_datav)
 
         assert weather_mod._geocode("测试市", 10) is None
         # 第二次调用应重新解析（未命中缓存），而非直接返回缓存的 None
@@ -32,12 +32,12 @@ class TestGeocodeCache:
         calls = {"n": 0}
         geo = {"name": "市A", "latitude": 1.0, "longitude": 2.0}
 
-        def fake_nominatim(city, timeout):
+        def fake_datav(city, timeout):
             calls["n"] += 1
             return geo
 
-        monkeypatch.setattr(weather_mod, "_geocode_nominatim", fake_nominatim)
-        monkeypatch.setattr(weather_mod, "_geocode_open_meteo", lambda c, t: None)
+        monkeypatch.setattr(weather_mod, "_geocode_amap", lambda c, t: None)
+        monkeypatch.setattr(weather_mod, "_geocode_datav", fake_datav)
 
         assert weather_mod._geocode("市A", 10) is not None
         assert weather_mod._geocode("市A", 10) is not None

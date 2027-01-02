@@ -191,9 +191,14 @@ class PollerConfig(BaseModel):
     owner_present_cooldown_seconds: int = 600
     # 注：旧的 reply_single_only_when_unread（"已读不回复"闸门）已移除，
     # bot 现在对每条新消息都正常回复（见 poller 主流程）。
-    # 发送消息时是否携带 AI 标记（dws --ai-tag，在铉铉中显示“由AI发送”标签）。
+    # 发送消息时是否携带 AI 标记（dws --ai-tag，在钉钉中显示“由AI发送”标签）。
     # True=携带（默认，合规透明）；False=不携带，消息与本人手发无区别。
     ai_tag_enabled: bool = True
+    # AI 卡片（钉钉 A2UI，AICard）：结构化长回复（含标题/表格/清单/代码块等，
+    # 且长度 ≥ 80 字）自动改用 AI 卡片发送（两步协议：send-a2ui-card + FINISH，
+    # 群聊带引用回复）。短回复、纯段落仍走普通文本/markdown 气泡。
+    # False=关闭自动升级（SendMessageTool 显式 msg_type=card 不受此开关影响）。
+    aicard_auto_enabled: bool = True
     # === 已读闸门（human-in-the-loop 补充，重接 DWS 已读信号）===
     # 若 DWS 判定本会话“已读(无未读)”，则抑制 AI 自动回复（人工已看/已处理）。
     # 新到的未读消息会让会话重新进入未读列表 → 不抑制（照常回复），以此规避历史

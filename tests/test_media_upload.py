@@ -6,9 +6,9 @@
   * mediaId 提取兼容多种返回结构（mediaId / media_id / result / data / 嵌套）
   * 鉴权/业务失败（{"error": {...}}）抛出清晰错误
   * 文件不存在抛 ValueError
-- 工具 ImageUploadTool.execute（mock 整个 dws）：
-  * 成功返回 media_id
-  * 参数校验：file_path 必填 / 文件须存在 / media_type 须合法
+- 工具 ImageUploadTool.execute（废弃垫片）：
+  * 参数校验：file_path 必填 / 路径安全 / 文件须存在 / media_type 须合法
+  * 校验通过后不再调用已下线的 dws media_upload，返回明确替代指引
 """
 from __future__ import annotations
 
@@ -85,13 +85,15 @@ def _make_tool():
     return ImageUploadTool(dws=dws), dws
 
 
-def test_upload_tool_success(tmp_path):
+def test_upload_tool_deprecated_shim(tmp_path):
     tool, dws = _make_tool()
     f = tmp_path / "p.jpg"
     f.write_bytes(b"data")
     r = tool.execute({"file_path": str(f), "media_type": "image"})
-    assert r.get("success") is True and r.get("media_id") == "MID999"
-    dws.media_upload.assert_called_once_with(str(f), "image")
+    assert r.get("deprecated") is True
+    assert "send_message" in r["hint"]
+    assert "media_id" not in r
+    dws.media_upload.assert_not_called()  # 不再调用已下线的 chat media upload
 
 
 def test_upload_tool_missing_file(tmp_path):
@@ -119,16 +121,14 @@ def test_upload_tool_default_type(tmp_path):
     tool, dws = _make_tool()
     f = tmp_path / "p.png"
     f.write_bytes(b"x")
-    tool.execute({"file_path": str(f)})
-    dws.media_upload.assert_called_once_with(str(f), "image")
-
-
-def test_upload_tool_dws_exception(tmp_path):
-    """media_upload 抛出异常时返回 error 而非崩溃。"""
-    tool, dws = _make_tool()
-    dws.media_upload.side_effect = RuntimeError("网络超时")
-    f = tmp_path / "p.png"
-    f.write_bytes(b"x")
     r = tool.execute({"file_path": str(f)})
-    assert "error" in r
-    assert "上传失败" in r["error"]
+    assert r.get("media_type") == "image"
+    assert r.get("deprecated") is True
+    dws.media_upload.assert_not_called()
+
+
+def test_upload_tool_rejects_unsafe_path():
+    tool, dws = _make_tool()
+    r = tool.execute({"file_path": "/etc/passwd"})
+    assert "安全限制" in r["error"]
+    dws.media_upload.assert_not_called()

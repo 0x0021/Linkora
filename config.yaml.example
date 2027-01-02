@@ -149,6 +149,7 @@ platforms:
       chat_rate_limit_cooldown_seconds: 120         # 命中 RATE_LIMIT_ERROR 后暂停该平台 chat 抓取的冷却（秒）：给服务端限流窗口留恢复时间，不丢消息
       # —— 合规透明 ——
       ai_tag_enabled: true                          # 发送时携带"由AI发送"标签（合规透明）；false=与本人手发无区别
+      aicard_auto_enabled: true                     # 结构化长回复（标题/表格/清单/代码块等 ≥80 字）自动改用 AI 卡片（钉钉 A2UI）发送；false=始终普通文本
     adapter:                                         # 钉钉 → DwsConfig 字段
       cli_path: dws                                  # DWS CLI 可执行文件路径（默认 "dws" 表示使用 PATH 中的命令）
       dry_run: false                                # true = 只模拟，不真正发送消息

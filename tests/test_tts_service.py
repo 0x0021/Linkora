@@ -1,6 +1,7 @@
 """语音回复编排（清洗→TTS→转码→dws 音频发送）测试，全部外部依赖 mock。"""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -98,6 +99,10 @@ def test_long_text_splits_and_sends_audio_in_order():
     assert res["voice"]["segments"] == len(dws.sent) >= 2
     assert all(s["conversation_id"] == "cidGroup" for s in dws.sent)
     assert all(s["msg_type"] == "audio" for s in dws.sent)
+    for i, s in enumerate(dws.sent, 1):
+        assert re.fullmatch(
+            rf"语音回复_\d{{6}}_1秒_第{i}段\.ogg", Path(s["file_path"]).name
+        )
     assert [s["uuid"] for s in dws.sent] == [f"reply-1-v{i}" for i in range(1, len(dws.sent) + 1)]
     assert res["result"]["openTaskId"] == f"task-{len(dws.sent)}"
     assert res["voice"]["task_ids"] == [f"task-{i}" for i in range(1, len(dws.sent) + 1)]
@@ -110,7 +115,7 @@ def test_single_chat_uses_conversation_id_and_temp_cleanup():
     )
     assert len(dws.sent) == 1
     assert dws.sent[0]["conversation_id"] == "cidSingle"
-    assert dws.sent[0]["file_path"].endswith(".ogg")
+    assert re.fullmatch(r"语音回复_\d{6}_1秒\.ogg", Path(dws.sent[0]["file_path"]).name)
     assert res["voice"]["duration_ms"] == 1010
     # 临时目录用完即删：发送时拿到的路径事后不存在
     assert not Path(dws.sent[0]["file_path"]).exists()

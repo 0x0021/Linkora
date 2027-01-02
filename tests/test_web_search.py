@@ -89,14 +89,14 @@ class TestWebSearchExecute:
         """所有后端都无结果时，返回空结果并带错误提示（而非伪装成正常结果）。"""
         tool = WebSearchTool()
         with patch("src.tools.web_search.bing_search", return_value=[]), \
-             patch("src.tools.web_search.duckduckgo_search", return_value=[]), \
+             patch("src.tools.web_search.so360_search", return_value=[]), \
              patch("src.tools.web_search.searxng_search", return_value=[]):
             r = tool.execute({"query": "无结果查询"})
         assert r["results"] == []
         assert "note" in r
         assert "error" in r
-        # 三个后端（必应→DuckDuckGo→SearXNG 兜底）均被尝试
-        assert r.get("tried") == ["bing", "duckduckgo", "searxng"]
+        # 三个后端（必应→360→SearXNG 兜底）均被尝试
+        assert r.get("tried") == ["bing", "so360", "searxng"]
 
 
 # ============================================================================

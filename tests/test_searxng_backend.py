@@ -161,12 +161,12 @@ class TestSearxSearch:
     ])
     def test_rotates_and_returns_json(self, mock_disc):
         json_body = json.dumps({"results": [
-            {"title": "Rokae", "url": "https://acme.com", "content": "机器人公司"},
+            {"title": "Acme Robotics", "url": "https://acme.com", "content": "机器人公司"},
         ]})
         resp = MagicMock(status_code=200, text=json_body,
                          headers={"Content-Type": "application/json"})
         with patch.object(ws, "ssrf_safe_get", return_value=resp):
-            out = ws.searxng_search("Rokae 机器人", num_results=5)
+            out = ws.searxng_search("Acme 机器人", num_results=5)
         assert len(out) == 1
         assert out[0]["url"] == "https://acme.com"
         # 第一轮用了 a，cursor 前进

@@ -468,6 +468,48 @@ def bing_search(query: str, num_results: int = 5, timeout: int = 10) -> list[dic
     return results
 
 
+def so360_search(query: str, num_results: int = 5, timeout: int = 10) -> list[dict]:
+    """360 搜索（国内直连、无需密钥），返回标题、链接、摘要。
+
+    替代已失效的 DuckDuckGo HTML 接口（当前返回 HTTP 202 反爬挑战，零结果）。
+    360 结果块里的 ``data-mdurl`` 是真实目标地址，优先取它，避免给用户 so.com 跳转链。
+    """
+    url = f"https://www.so.com/s?q={urllib.parse.quote(query)}"
+    try:
+        resp = _http_get(url, timeout, retries=2)
+        resp.raise_for_status()
+    except (requests.RequestException, ValueError) as e:
+        logger.warning("360 搜索请求失败（query=%s）: %s", query, e)
+        return []
+
+    html = resp.text
+    blocks = re.split(r'<li class="res-list[^"]*"[^>]*>', html)[1:]
+    results: list[dict] = []
+    seen_links: set[str] = set()
+    for block in blocks:
+        am = re.search(r'<h3[^>]*>.*?<a\b([^>]*)>(.*?)</a>', block, re.DOTALL)
+        if not am:
+            continue
+        attrs, inner = am.group(1), am.group(2)
+        md = re.search(r'data-mdurl="([^"]+)"', attrs)
+        href = re.search(r'href="([^"]+)"', attrs)
+        link = _strip_html(md.group(1) if md else (href.group(1) if href else ""))
+        title = _strip_html(inner)
+        if not link or not title or link in seen_links:
+            continue
+        snippet = ""
+        sm = re.search(r'<p class="res-desc"[^>]*>(.*?)</p>', block, re.DOTALL)
+        if sm:
+            snippet = _strip_html(sm.group(1))
+        seen_links.add(link)
+        results.append({"title": title, "url": link, "snippet": snippet})
+        if len(results) >= num_results:
+            break
+
+    logger.info("360 搜索 '%s': %d 条结果", query, len(results))
+    return results
+
+
 def duckduckgo_search(query: str, num_results: int = 5, timeout: int = 10) -> list[dict]:
     """使用 DuckDuckGo HTML 接口作为备用搜索源，返回标题、链接、摘要。"""
     url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(query)}&kl=cn-zh"
@@ -508,12 +550,13 @@ def duckduckgo_search(query: str, num_results: int = 5, timeout: int = 10) -> li
     return results
 
 
-# 搜索后端顺序：必应为主，DuckDuckGo 备用，SearXNG（searx.space 动态发现）为兜底。
+# 搜索后端顺序：必应为主，360 搜索（国内直连）备用，SearXNG（searx.space 动态发现）兜底。
+# DuckDuckGo HTML 接口已返回 202 反爬挑战（零结果），从活跃链路移除。
 # SearXNG 放最后：公网实例限流(429)/JS 挑战严重，仅当前两者都失败时才触发，
-# 避免烧公共实例配额（单次搜索最多试 3 个实例，见 searxng_search）。
+# 避免烧公共实例配额（单次搜索最多试 2 个实例，见 searxng_search）。
 _SEARCH_BACKEND_NAMES = [
     ("bing", "bing_search"),
-    ("duckduckgo", "duckduckgo_search"),
+    ("so360", "so360_search"),
     ("searxng", "searxng_search"),
 ]
 
@@ -696,13 +739,13 @@ def _fetch_page(url: str, timeout: int = 8) -> Optional[str]:
 class WebSearchTool(BaseTool):
     name = "web_search"
     display_name = "联网搜索"
-    short_description = "通过搜索引擎查询实时互联网信息（必应为主、DuckDuckGo 备用、SearXNG 兜底），适用于新闻、行情、科普等场景"
+    short_description = "通过搜索引擎查询实时互联网信息（必应为主、360 搜索备用、SearXNG 兜底），适用于新闻、行情、科普等场景"
     description = (
         "通过搜索引擎查询互联网上的实时信息，"
         "适用于天气、新闻、行情、公司动态、知识科普等需要最新信息的场景。"
         "当问题涉及实时数据、最新事件或不确定的信息时使用。"
-        "主搜索源为必应，失败时回退到 DuckDuckGo，再失败回退到 SearXNG（从 searx.space "
-        "动态发现的公共实例，自动轮换+冷却，作为最后兜底），提升可用性。"
+        "主搜索源为必应，失败时回退到 360 搜索（国内直连），再失败回退到 SearXNG"
+        "（从 searx.space 动态发现的公共实例，自动轮换+冷却，作为最后兜底），提升可用性。"
     )
     # 场景关键词统一维护在 IntentRegistry 的 domain.web_search（单一真源），
     # 此处仅声明服务类别，路由时自动解析。
@@ -712,12 +755,12 @@ class WebSearchTool(BaseTool):
         "properties": {
             "query": {
                 "type": "string",
-                "description": "单个搜索关键词(与 queries 二选一)。例：'今天北京天气'、'Rokae上市情况'",
+                "description": "单个搜索关键词(与 queries 二选一)。例：'今天北京天气'、'某科技公司上市进展'",
             },
             "queries": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "【推荐】多角度查询列表(推荐 2-3 条),例如 ['周星驰 最新电影', 'Stephen Chow 2025 film', '功夫女足 定档']。多个 query 会跨后端跑,合并去重+重排一次性返回。涉及中文娱乐/时效/人物/公司动态类查询时强烈推荐。",
+                "description": "【推荐】多角度查询列表(推荐 2-3 条),例如 ['新材料行业 最新政策', '新能源市场 本周动态', '相关企业 最新公告']。多个 query 会跨后端跑,合并去重+重排一次性返回。涉及时效/人物/公司动态类查询时强烈推荐。",
             },
             "num_results": {
                 "type": "integer",
@@ -761,8 +804,8 @@ class WebSearchTool(BaseTool):
         num = max(1, min(num, 10))
 
         # 多 query 逐个跨后端跑，合并去重 + 重排
-        # 为什么：必应对中文娱乐/时效/人物类查询质量飘忽（"周星驰 最新上映"会返回"周朝字源"）
-        # 同一主题多角度拼（中文+英文+不同关键词）可同时覆盖必应与 DDG 的优势区间。
+        # 为什么：必应对中文娱乐/时效/人物类查询质量飘忽，同一主题多角度拼可覆盖
+        # 必应与国内 360 搜索的优势区间，合并去重后一次返回。
         all_results: list[dict] = []
         per_source_count: dict[str, int] = {}
         last_err = None

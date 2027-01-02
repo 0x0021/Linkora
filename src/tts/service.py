@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +187,7 @@ def send_voice_reply(
             log_ctx, engine_kind(model_dir or None, vocoder_path),
             len(text or ""), len(cleaned), len(segments), _mode(cfg),
         )
+        stamp = datetime.now().strftime("%H%M%S")
         with tempfile.TemporaryDirectory(prefix="linkora-tts-") as tmpdir:
             for idx, seg in enumerate(segments, 1):
                 wav_path = Path(tmpdir) / f"seg{idx}.wav"
@@ -212,7 +214,14 @@ def send_voice_reply(
                 try:
                     wav_to_ogg_opus(wav_path, ogg_path, timeout=timeout)
                     duration_ms = probe_duration_ms(ogg_path)
-                    ogg_bytes = ogg_path.stat().st_size
+                    # 对方收到的是音频文件附件：文件名带时间/时长/段号，比 seg1.ogg 直观
+                    seg_suffix = "" if len(segments) == 1 else f"_第{idx}段"
+                    display_name = (
+                        f"语音回复_{stamp}_{max(1, duration_ms // 1000)}秒{seg_suffix}.ogg"
+                    )
+                    send_path = Path(tmpdir) / display_name
+                    ogg_path.rename(send_path)
+                    ogg_bytes = send_path.stat().st_size
                     outcome.ogg_bytes += ogg_bytes
                     outcome.duration_ms += duration_ms
                 except (AudioToolMissingError, AudioConversionError, OSError) as e:
@@ -223,7 +232,7 @@ def send_voice_reply(
                     resp = dws.chat_message_send(
                         conversation_id=chat_id,
                         msg_type="audio",
-                        file_path=str(ogg_path),
+                        file_path=str(send_path),
                         uuid=idem_key,
                     )
                 except (IMAdapterError, OSError, ValueError) as e:

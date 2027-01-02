@@ -190,12 +190,16 @@ class BaseIMAdapter:
     def run(self, args: list[str], timeout: int | None = None,
             retries: int | None = None,
             operation: str = "",
-            force_no_dry_run: bool = False) -> dict:
+            force_no_dry_run: bool = False,
+            stdin_text: str | None = None) -> dict:
         """执行一条 CLI 命令，返回解析后的 JSON dict（通用引擎）。
 
         流程：拼命令 → subprocess → 解析 stdout JSON → 失败按 ``_classify_error``
         抛异常 → 可重试错误指数退避重试。线程安全：干跑靠 ``force_no_dry_run``
         局部化，不触碰实例状态。
+
+        ``stdin_text``：非 None 时作为子进程标准输入喂入（配合命令的 ``--content -``
+        之类「从 stdin 读大 JSON」用法，避免命令行参数长度/转义问题；A2UI 卡片走这条）。
         """
         timeout = timeout if timeout is not None else self.timeout
         retries = retries if retries is not None else self.retries
@@ -211,6 +215,7 @@ class BaseIMAdapter:
                     cmd, capture_output=True, text=True,
                     timeout=timeout, encoding="utf-8",
                     env=self._no_browser_env,
+                    input=stdin_text,
                 )
                 if result.returncode != 0:
                     stderr = result.stderr.strip() or result.stdout.strip()

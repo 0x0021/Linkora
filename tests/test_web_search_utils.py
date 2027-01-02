@@ -18,6 +18,7 @@ from src.tools.web_search import (
     WebSearchTool,
     bing_search,
     duckduckgo_search,
+    so360_search,
 )
 
 
@@ -87,7 +88,7 @@ class TestIsGarbled:
         assert _is_garbled("This is a normal English sentence.") is False
 
     def test_normal_mixed(self):
-        assert _is_garbled("Rokae 珞石机器人完成 C 轮融资") is False
+        assert _is_garbled("Nebula 星河机器人完成 C 轮融资") is False
 
     def test_control_chars(self):
         assert _is_garbled("text\x00here") is True
@@ -117,8 +118,8 @@ class TestIsDictionaryNoise:
 
     def test_not_dict_noise(self):
         assert _is_dictionary_noise({
-            "title": "珞石机器人获数亿元融资",
-            "snippet": "珞石机器人完成新一轮融资"
+            "title": "星河机器人获数亿元融资",
+            "snippet": "星河机器人完成新一轮融资"
         }) is False
 
     def test_han_dian(self):
@@ -138,16 +139,16 @@ class TestTokenize:
         assert _tokenize("hello world") == ["hello", "world"]
 
     def test_chinese(self):
-        assert _tokenize("珞石机器人") == ["珞石", "石机", "机器", "器人"]
+        assert _tokenize("星河机器人") == ["星河", "河机", "机器", "器人"]
 
     def test_single_chinese(self):
         assert _tokenize("珞") == ["珞"]
 
     def test_mixed(self):
         # 英文词与断言统一用中性代称 Acme（隐私中性化后的夹具同步）。
-        toks = _tokenize("Acme 珞石")
+        toks = _tokenize("Acme 星河")
         assert "acme" in toks
-        assert "珞石" in toks
+        assert "星河" in toks
 
     def test_empty(self):
         assert _tokenize("") == []
@@ -157,18 +158,18 @@ class TestTokenize:
 
 class TestScoreResult:
     def test_full_match(self):
-        item = {"title": "珞石机器人融资", "snippet": "珞石完成C轮融资"}
-        score = _score_result(item, _tokenize("珞石"))
+        item = {"title": "星河机器人融资", "snippet": "星河完成C轮融资"}
+        score = _score_result(item, _tokenize("星河"))
         assert score > 0
 
     def test_no_match(self):
         item = {"title": "FIFA World Cup", "snippet": "football"}
-        score = _score_result(item, _tokenize("珞石"))
+        score = _score_result(item, _tokenize("星河"))
         assert score == 0
 
     def test_no_snippet(self):
-        item = {"title": "珞石机器人官网"}
-        score = _score_result(item, _tokenize("珞石"))
+        item = {"title": "星河机器人官网"}
+        score = _score_result(item, _tokenize("星河"))
         assert score > 0
 
 
@@ -178,13 +179,13 @@ class TestCleanAndRank:
     def test_basic(self):
         results = [
             {"title": "FIFA World Cup", "snippet": "football tournament"},
-            {"title": "珞石机器人官网", "snippet": "珞石完成融资"},
-            {"title": "珞石招聘", "snippet": "加入我们"},
+            {"title": "星河机器人官网", "snippet": "星河完成融资"},
+            {"title": "星河招聘", "snippet": "加入我们"},
         ]
-        cleaned = _clean_and_rank(results, "珞石", top_n=5)
+        cleaned = _clean_and_rank(results, "星河", top_n=5)
         titles = [r["title"] for r in cleaned]
-        # 珞石相关应排在前面
-        assert "珞石机器人官网" in titles[:2]
+        # 星河相关应排在前面
+        assert "星河机器人官网" in titles[:2]
 
     def test_removes_garbled(self):
         results = [
@@ -198,17 +199,17 @@ class TestCleanAndRank:
     def test_removes_dict_noise(self):
         results = [
             {"title": "珞（汉语文字）_百度百科", "snippet": "康熙字典"},
-            {"title": "珞石公司", "snippet": "机器人企业"},
+            {"title": "星河公司", "snippet": "机器人企业"},
         ]
-        cleaned = _clean_and_rank(results, "珞石", top_n=5)
+        cleaned = _clean_and_rank(results, "星河", top_n=5)
         assert len(cleaned) == 1
-        assert cleaned[0]["title"] == "珞石公司"
+        assert cleaned[0]["title"] == "星河公司"
 
     def test_fallback_when_dict_noise_only(self):
         results = [
             {"title": "珞（汉语文字）_百度百科", "snippet": "康熙字典"},
         ]
-        cleaned = _clean_and_rank(results, "珞石", top_n=5)
+        cleaned = _clean_and_rank(results, "星河", top_n=5)
         # 退回原始结果
         assert len(cleaned) == 1
 
@@ -220,7 +221,7 @@ class TestCleanAndRank:
             {"title": "Unrelated A", "snippet": "foo bar baz"},
             {"title": "Unrelated B", "snippet": "qux quux corge"},
         ]
-        cleaned = _clean_and_rank(results, "珞石", top_n=5)
+        cleaned = _clean_and_rank(results, "星河", top_n=5)
         # 全部 0 分，保留全部
         assert len(cleaned) == 2
 
@@ -240,27 +241,27 @@ class TestCleanAndRank:
         验证统一后的单一实现：一条仅命中第二个 query 的结果不应被当作 0 分丢弃。
         """
         results = [
-            # 仅命中 "Rokae 招股" 的第二条 query
-            {"title": "Rokae 招股书", "snippet": "Rokae 递交招股书"},
-            # 仅命中 "珞石 上市" 的第一条 query
-            {"title": "珞石上市", "snippet": "珞石拟赴港上市"},
+            # 仅命中 "Nebula 招股" 的第二条 query
+            {"title": "Nebula 招股书", "snippet": "Nebula 递交招股书"},
+            # 仅命中 "星河 上市" 的第一条 query
+            {"title": "星河上市", "snippet": "星河拟赴港上市"},
             # 两条都不命中
             {"title": "FIFA", "snippet": "world cup"},
         ]
-        cleaned = _clean_and_rank(results, ["珞石 上市", "Rokae 招股"], top_n=10)
+        cleaned = _clean_and_rank(results, ["星河 上市", "Nebula 招股"], top_n=10)
         titles = [r["title"] for r in cleaned]
         assert "FIFA" not in titles
-        assert "Rokae 招股书" in titles
-        assert "珞石上市" in titles
+        assert "Nebula 招股书" in titles
+        assert "星河上市" in titles
 
     def test_accepts_single_query_string_backward_compat(self):
         """兼容旧的单 query 字符串调用（execute 改造前既有测试契约）。"""
         results = [
-            {"title": "珞石机器人官网", "snippet": "珞石完成融资"},
+            {"title": "星河机器人官网", "snippet": "星河完成融资"},
             {"title": "Unrelated", "snippet": "foo bar"},
         ]
-        cleaned = _clean_and_rank(results, "珞石")
-        assert cleaned[0]["title"] == "珞石机器人官网"
+        cleaned = _clean_and_rank(results, "星河")
+        assert cleaned[0]["title"] == "星河机器人官网"
 
 
 # ============ _fetch_page ============
@@ -363,8 +364,8 @@ class TestHttpGet:
 class TestSearchFunctions:
     BING_HTML = """
     <html><body><ol>
-    <li class="b_algo"><h2><a href="https://rok ac.cn">Rokae 官网</a></h2>
-        <div class="b_caption"><p>珞石机器人，新一代智能机器人专家</p></div>
+    <li class="b_algo"><h2><a href="https://neb ula.cn">Nebula 官网</a></h2>
+        <div class="b_caption"><p>星河机器人，新一代智能机器人专家</p></div>
     </li>
     <li class="b_algo"><h2><a href="https://news.example.com/worldcup">World Cup 2026</a></h2>
         <div class="b_caption"><p>FIFA World Cup news</p></div>
@@ -471,7 +472,7 @@ class TestSearchFunctions:
     def test_bing_search(self):
         with patch("src.tools.web_search.ssrf_safe_get") as m:
             m.return_value = MagicMock(status_code=200, text=self.BING_HTML)
-            results = bing_search("珞石", num_results=5)
+            results = bing_search("星河", num_results=5)
         assert len(results) >= 1
 
     def test_bing_network_error(self):
@@ -572,37 +573,37 @@ class TestWebSearchTool:
     def test_execute_with_bing(self):
         with patch("src.tools.web_search.bing_search") as m_bing:
             m_bing.return_value = [
-                {"title": "珞石机器人", "url": "https://example.com", "snippet": "好公司"}
+                {"title": "星河机器人", "url": "https://example.com", "snippet": "好公司"}
             ]
             with patch("src.tools.web_search._fetch_page", return_value="正文..."):
                 tool = WebSearchTool()
-                result = tool.execute({"query": "珞石"})
+                result = tool.execute({"query": "星河"})
         assert result["source"] == "bing"
         assert len(result["results"]) > 0
 
-    def test_execute_bing_fails_fallback_to_ddg(self):
+    def test_execute_bing_fails_fallback_to_so360(self):
         with patch("src.tools.web_search.bing_search", return_value=[]):
-            with patch("src.tools.web_search.duckduckgo_search") as m_ddg:
-                m_ddg.return_value = [
+            with patch("src.tools.web_search.so360_search") as m_360:
+                m_360.return_value = [
                     {"title": "Result", "url": "https://x.com", "snippet": "ok"}
                 ]
                 with patch("src.tools.web_search._fetch_page", return_value=None):
                     tool = WebSearchTool()
                     result = tool.execute({"query": "test"})
-        # bing 无结果 → merged_sources 仅含 duckduckgo
-        assert result["source"] == "duckduckgo"
-        assert "duckduckgo" in result["merged_sources"]
+        # bing 无结果 → merged_sources 仅含 so360
+        assert result["source"] == "so360"
+        assert "so360" in result["merged_sources"]
         assert "bing" not in result["merged_sources"]
 
     def test_execute_all_fail(self):
         with patch("src.tools.web_search.bing_search", return_value=[]):
-            with patch("src.tools.web_search.duckduckgo_search", return_value=[]):
+            with patch("src.tools.web_search.so360_search", return_value=[]):
                 with patch("src.tools.web_search.searxng_search", return_value=[]):
                     tool = WebSearchTool()
                     result = tool.execute({"query": "test"})
         assert "error" in result
-        # 三个后端（必应→DuckDuckGo→SearXNG 兜底）均被尝试
-        assert result.get("tried") == ["bing", "duckduckgo", "searxng"]
+        # 三个后端（必应→360→SearXNG 兜底）均被尝试
+        assert result.get("tried") == ["bing", "so360", "searxng"]
 
     def test_execute_fetch_page_enriches(self):
         """top 2 结果应被 _fetch_page 富化。"""
@@ -624,12 +625,12 @@ class TestWebSearchTool:
     def test_execute_bing_exception_fallback(self):
         with patch("src.tools.web_search.bing_search") as m_bing:
             m_bing.side_effect = RuntimeError("boom")
-            with patch("src.tools.web_search.duckduckgo_search") as m_ddg:
+            with patch("src.tools.web_search.so360_search") as m_ddg:
                 m_ddg.return_value = [{"title": "ok", "url": "https://x.com", "snippet": "ok"}]
                 with patch("src.tools.web_search._fetch_page", return_value=None):
                     tool = WebSearchTool()
                     result = tool.execute({"query": "test"})
-        assert result["source"] == "duckduckgo"
+        assert result["source"] == "so360"
 
     def test_execute_missing_backend_fn(self):
         """globals().get(fn_name) 返回 None 时 continue (line 378)。"""
@@ -651,7 +652,7 @@ class TestWebSearchToolMultiQuery:
             m_bing.side_effect = lambda q, **kw: [
                 {"title": f"result for {q}", "url": f"https://x.com/{q}", "snippet": q}
             ]
-            with patch("src.tools.web_search.duckduckgo_search", return_value=[]):
+            with patch("src.tools.web_search.so360_search", return_value=[]):
                 with patch("src.tools.web_search._fetch_page", return_value=None):
                     tool = WebSearchTool()
                     result = tool.execute({
@@ -668,7 +669,7 @@ class TestWebSearchToolMultiQuery:
         """无 queries 数组时,fallback 到单 query 字符串(向后兼容)。"""
         with patch("src.tools.web_search.bing_search") as m_bing:
             m_bing.return_value = [{"title": "t", "url": "https://x.com", "snippet": "s"}]
-            with patch("src.tools.web_search.duckduckgo_search", return_value=[]):
+            with patch("src.tools.web_search.so360_search", return_value=[]):
                 with patch("src.tools.web_search._fetch_page", return_value=None):
                     tool = WebSearchTool()
                     result = tool.execute({"query": "single"})
@@ -679,7 +680,7 @@ class TestWebSearchToolMultiQuery:
         """queries 数组去重保序(避免 LLM 重复 query 浪费)。"""
         with patch("src.tools.web_search.bing_search") as m_bing:
             m_bing.return_value = [{"title": "t", "url": "https://x.com", "snippet": "s"}]
-            with patch("src.tools.web_search.duckduckgo_search", return_value=[]):
+            with patch("src.tools.web_search.so360_search", return_value=[]):
                 with patch("src.tools.web_search._fetch_page", return_value=None):
                     tool = WebSearchTool()
                     result = tool.execute({
@@ -693,7 +694,7 @@ class TestWebSearchToolMultiQuery:
         """queries 上限 4,超过部分截断(防 LLM 滥用)。"""
         with patch("src.tools.web_search.bing_search") as m_bing:
             m_bing.return_value = []
-            with patch("src.tools.web_search.duckduckgo_search", return_value=[]):
+            with patch("src.tools.web_search.so360_search", return_value=[]):
                 tool = WebSearchTool()
                 result = tool.execute({
                     "queries": ["a", "b", "c", "d", "e", "f", "g"],
@@ -705,21 +706,21 @@ class TestWebSearchToolMultiQuery:
         """queries=null 不报错,fallback 到单 query。"""
         with patch("src.tools.web_search.bing_search") as m_bing:
             m_bing.return_value = [{"title": "t", "url": "https://x.com", "snippet": "s"}]
-            with patch("src.tools.web_search.duckduckgo_search", return_value=[]):
+            with patch("src.tools.web_search.so360_search", return_value=[]):
                 with patch("src.tools.web_search._fetch_page", return_value=None):
                     tool = WebSearchTool()
                     result = tool.execute({"queries": None, "query": "fallback"})
         assert result["queries"] == ["fallback"]
 
     def test_queries_cross_backend_merging(self):
-        """多 query × 多后端:bing+DDG 都跑,合并去重。"""
+        """多 query × 多后端:bing+so360 都跑,合并去重。"""
         with patch("src.tools.web_search.bing_search") as m_bing:
             m_bing.side_effect = lambda q, **kw: [
                 {"title": f"bing-{q}", "url": f"https://bing.com/{q}", "snippet": q},
             ]
-            with patch("src.tools.web_search.duckduckgo_search") as m_ddg:
-                m_ddg.side_effect = lambda q, **kw: [
-                    {"title": f"ddg-{q}", "url": f"https://ddg.com/{q}", "snippet": q},
+            with patch("src.tools.web_search.so360_search") as m_360:
+                m_360.side_effect = lambda q, **kw: [
+                    {"title": f"360-{q}", "url": f"https://so.com/{q}", "snippet": q},
                 ]
                 with patch("src.tools.web_search.searxng_search", return_value=[]):
                     with patch("src.tools.web_search._fetch_page", return_value=None):
@@ -729,10 +730,10 @@ class TestWebSearchToolMultiQuery:
         assert "total_raw" not in result
         assert "total_dedup" not in result
         titles = {r["title"] for r in result["results"]}
-        assert titles == {"bing-q1", "bing-q2", "ddg-q1", "ddg-q2"}
+        assert titles == {"bing-q1", "bing-q2", "360-q1", "360-q2"}
         # 合并了两个后端
         assert "bing" in result["merged_sources"]
-        assert "duckduckgo" in result["merged_sources"]
+        assert "so360" in result["merged_sources"]
         # 内部调试字段已剥离,不泄露给 LLM
         for r in result["results"]:
             assert "_from_query" not in r
@@ -743,3 +744,38 @@ class TestWebSearchToolMultiQuery:
         tool = WebSearchTool()
         result = tool.execute({})
         assert "error" in result
+
+
+# ============ so360_search（国内备用搜索后端） ============
+
+class TestSo360Search:
+    def test_parses_mdurl_and_snippet(self):
+        html = (
+            '<li class="res-list" data-res="1">'
+            '<h3 class="res-title "><a href="https://www.so.com/link?m=enc" '
+            'data-mdurl="https://example.com/article?a=1&amp;b=2">'
+            '<em>北京</em>天气</a></h3>'
+            '<p class="res-desc"><span>2027-01-02</span> - <span data-result-summary>晴，1°C</span></p>'
+            '</li>'
+            '<li class="res-list"><h3 class="res-title"><a href="https://direct.example/2">第二条</a></h3>'
+            '<p class="res-desc">摘要2</p></li>'
+        )
+        resp = MagicMock(text=html)
+        resp.raise_for_status.return_value = None
+        with patch("src.tools.web_search._http_get", return_value=resp) as m_get:
+            results = so360_search("北京天气", num_results=5, timeout=10)
+        assert len(results) == 2
+        assert results[0]["url"] == "https://example.com/article?a=1&b=2"
+        assert results[0]["title"] == "北京天气"
+        assert "晴，1°C" in results[0]["snippet"]
+        assert results[1]["url"] == "https://direct.example/2"
+        assert "www.so.com/s?q=" in m_get.call_args[0][0]
+
+    def test_request_failure_returns_empty(self):
+        with patch("src.tools.web_search._http_get", side_effect=requests.RequestException("boom")):
+            assert so360_search("test") == []
+
+    def test_active_backend_chain_is_domestic_first(self):
+        from src.tools.web_search import _SEARCH_BACKEND_NAMES
+        names = [n for n, _ in _SEARCH_BACKEND_NAMES]
+        assert names == ["bing", "so360", "searxng"]

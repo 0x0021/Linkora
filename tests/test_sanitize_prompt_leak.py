@@ -846,8 +846,8 @@ class TestSanitizeJenkinsMultiSentenceMonologue:
         '这是一个典型的Jenkins流水线中用户名解析的问题，通常与身份认证或环境变量有关。 '
         '让我给出一个专业的技术回复。 '
         '收到截图了，看到两个问题：\n'
-        '1. xcoredev_build 41062 构建里用户名显示为 lizhaochun@acme.com_xcore_dev\n'
-        '2. B_renkaixin@acme.com 同样出现了邮箱后缀'
+        '1. build_job 41062 构建里用户名显示为 zhangsan@example.com_xcore_dev\n'
+        '2. B_lisi@example.com 同样出现了邮箱后缀'
     )
 
     def test_jenkins_full_5_sentence_monologue_stripped(self):
@@ -864,8 +864,8 @@ class TestSanitizeJenkinsMultiSentenceMonologue:
             assert forbidden not in result, f"漏网独白: {forbidden!r}"
         # 真答案完整保留
         assert "收到截图了" in result
-        assert "xcoredev_build" in result
-        assert "B_renkaixin" in result
+        assert "build_job" in result
+        assert "B_lisi" in result
 
     def test_pattern_9_self_narrate_url(self):
         """⑨ 自述已知具体事实：「我知道Jenkins...服务器是 http://...」→ 剥。"""
@@ -1041,7 +1041,7 @@ class TestReplyIncompleteness:
         assert not _is_reply_incomplete("推荐方案如下：采用开源CAD软件替代商业授权")
 
     def test_mid_sentence_truncation_flagged(self):
-        """★ 坤哥 13:52 反馈：中间句截断、末尾句完整,之前被漏判(只看末句)。
+        """★ 用户 13:52 反馈：中间句截断、末尾句完整,之前被漏判(只看末句)。
         '……申请预算及。建议协助评估走正规采购渠道。' 中'申请预算及。'是半句,
         必须判为不完整并续写补全。"""
         text = ("根据知识库，Keil 属于商业软件，需先与部门负责人沟通业务需求，"
@@ -1056,6 +1056,19 @@ class TestReplyIncompleteness:
         assert not _is_reply_incomplete("好的，有需要再喊我。[微笑][抱拳]")
         # 表情后面没有正文时也不该被判截断
         assert not _is_reply_incomplete("[抱拳]")
+
+    def test_structured_tail_not_flagged(self):
+        """★ 2027-01-02 事故：以 </card> / 代码围栏 / 表格行收尾的完整回复
+        不是截断，否则续写器会把标记当未完句、编出元对话拼在标记后面。"""
+        card = ('<card title="🌤 北京市海淀区天气 · 明天">\n'
+                '**当前实况**：晴天，1°C（体感 -1°C），湿度 26%，风速 5 km/h。\n\n'
+                '**今日气温**：-6°C ~ 2°C\n\n'
+                '> ⚠️ 多日预报服务暂不可用，明天详细预报请稍后再问我。'
+                '不过按当前实况和今日气温看，**明天大概率也是晴冷低温**，出门注意保暖。\n'
+                '</card>')
+        assert not _is_reply_incomplete(card)
+        assert not _is_reply_incomplete("步骤如下：\n```python\nprint('ok')\n```")
+        assert not _is_reply_incomplete("气温如下：\n| 日期 | 气温 |\n| 明天 | -6°C |")
 
 
 class TestEnsureCompleteReply:
@@ -1132,7 +1145,7 @@ class TestEnsureCompleteReply:
         assert result == partial
 
     def test_mid_truncation_completed_by_segment(self):
-        """★ 坤哥 13:52 反馈：中间句截断经分段续写后应完整(只补第一断点句,不丢后半段)。"""
+        """★ 用户 13:52 反馈：中间句截断经分段续写后应完整(只补第一断点句,不丢后半段)。"""
         client = MagicMock()
         client.chat.return_value = self._resp("相关流程。")
         agent = self._make_agent(client)
@@ -1175,6 +1188,25 @@ class TestEnsureCompleteReply:
         assert fed[-1]["content"] == "最后这段还没收尾", f"喂给续写器的不是尾巴: {fed[-1]!r}"
         assert result.startswith(text), f"原文被破坏: {result!r}"
         assert _is_reply_incomplete(result) is False, f"续写后仍不完整: {result!r}"
+
+    def test_card_tail_never_continuated(self):
+        """★ 2027-01-02 事故回归：天气卡片以 </card> 收尾时绝不能触发续写。
+
+        原先被判截断，续写器把 '</card>' 当未完句，吐出
+        '好的，请给我需要补全的内容。' 直接拼在卡片后面发给对方。
+        """
+        client = MagicMock()
+        client.chat.return_value = self._resp("好的，请给我需要补全的内容。")
+        agent = self._make_agent(client)
+        text = ('<card title="🌤 北京市海淀区天气 · 明天">\n'
+                '**当前实况**：晴天，1°C（体感 -1°C），湿度 26%，风速 5 km/h。\n\n'
+                '**今日气温**：-6°C ~ 2°C\n\n'
+                '> ⚠️ 多日预报服务暂不可用，明天详细预报请稍后再问我。'
+                '不过按当前实况和今日气温看，**明天大概率也是晴冷低温**，出门注意保暖。\n'
+                '</card>')
+        result = agent._ensure_complete_reply(text)
+        client.chat.assert_not_called()
+        assert result == text
 
 
 
@@ -1285,21 +1317,21 @@ class TestCitationHiding:
         reply = (
             "审批角色不存在或没有相关员工，导致流程无法继续。"
             "需要联系CRM管理员修改配置后重新提交审批。"
-            "—— 依据：《珞石CRM对接问题》（相关度78%）"
+            "—— 依据：《星河CRM对接问题》（相关度78%）"
         )
         out = sanitize_reply(reply, hide_citation=True)
         assert "审批角色不存在" in out
         assert "需要联系CRM管理员修改配置" in out
         assert "—— 依据" not in out
-        assert "珞石CRM对接问题" not in out
+        assert "星河CRM对接问题" not in out
         assert "相关度" not in out
 
     def test_hide_citation_false_keeps_doc_strips_score(self):
         """关闭时保留《doc》溯源，仅剥掉内部分数（相关度XX%）。"""
-        reply = "这是基于文档的回答。—— 依据：《珞石CRM对接问题》（相关度78%）"
+        reply = "这是基于文档的回答。—— 依据：《星河CRM对接问题》（相关度78%）"
         out = sanitize_reply(reply, hide_citation=False)
         assert "这是基于文档的回答" in out
-        assert "—— 依据：《珞石CRM对接问题》" in out
+        assert "—— 依据：《星河CRM对接问题》" in out
         assert "相关度" not in out
 
     def test_hide_citation_multiple_docs(self):
@@ -1391,7 +1423,7 @@ class TestGateReply:
 class TestGroundedAnswerNotFabrication:
     """★ 2026-07-31 修复回归：基于检索文档的真实答案不得被流程词检测误删。
 
-    实测场景：LLM 基于检索到的《珞石CRM对接问题》（相关度78%）给出真实答案
+    实测场景：LLM 基于检索到的《星河CRM对接问题》（相关度78%）给出真实答案
     「审批角色不存在或没有相关员工，导致流程无法继续。需要联系CRM管理员修改配置
     后重新提交审批。」，因 kb_context 子串不含「审批」被流程词检测整句删掉，
     反而把「—— 依据：…（相关度78%）」推理痕迹留下，最终只剩一句引用、毫无答案。
@@ -1404,7 +1436,7 @@ class TestGroundedAnswerNotFabrication:
         """KB 命中（rag_empty=False）时，含审批/流程的真实答案整句保留。"""
         # kb_context 是该文档片段：与回复同主题，但子串不含「审批」二字
         # （模拟片段截断 / 同义改写 —— 旧逻辑因此误判编造）
-        kb = "《珞石CRM对接问题》\nCRM 系统对接异常时，需检查配置与权限映射是否完整。"
+        kb = "《星河CRM对接问题》\nCRM 系统对接异常时，需检查配置与权限映射是否完整。"
         reply = (
             "审批角色不存在或没有相关员工，导致流程无法继续。"
             "需要联系CRM管理员修改配置后重新提交审批。"
@@ -1415,11 +1447,11 @@ class TestGroundedAnswerNotFabrication:
 
     def test_grounded_answer_preserved_with_citation_footer(self):
         """含「—— 依据：《文档》（相关度78%）」引用的接地答案，答案保留、分数剥离。"""
-        kb = "《珞石CRM对接问题》\nCRM 对接时审批角色需正确配置，否则流程中断。"
+        kb = "《星河CRM对接问题》\nCRM 对接时审批角色需正确配置，否则流程中断。"
         reply = (
             "审批角色不存在或没有相关员工，导致流程无法继续。"
             "需要联系CRM管理员修改配置后重新提交审批。"
-            "—— 依据：《珞石CRM对接问题》（相关度78%）"
+            "—— 依据：《星河CRM对接问题》（相关度78%）"
         )
         result = sanitize_reply(reply, kb_context=kb, rag_empty=False)
         assert "审批角色不存在" in result
@@ -1427,7 +1459,7 @@ class TestGroundedAnswerNotFabrication:
         # 系统相关性分数（相关度XX%）属内部指标，应被剥离
         assert "相关度" not in result, f"相关性分数未剥离: {result!r}"
         # 但文档名作为溯源展示应保留
-        assert "《珞石CRM对接问题》" in result
+        assert "《星河CRM对接问题》" in result
 
     def test_fabrication_still_removed_when_rag_empty(self):
         """无接地（rag_empty=True）时，编造流程句仍按原逻辑激进删除（不退化保护）。"""

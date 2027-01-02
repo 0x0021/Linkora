@@ -121,10 +121,10 @@ class TestImageUploadPathGuard:
         os.close(fd)
         try:
             tool = self._tool()
-            tool.dws.media_upload.return_value = "MEDIA_123"
             r = tool.execute({"file_path": p})
-            assert r.get("success") is True
-            assert r["media_id"] == "MEDIA_123"
-            tool.dws.media_upload.assert_called_once()
+            # 允许路径通过安全校验后，废弃垫片返回替代指引而非调用已下线的上传命令
+            assert r.get("deprecated") is True
+            assert "send_message" in r["hint"]
+            tool.dws.media_upload.assert_not_called()
         finally:
             os.unlink(p)

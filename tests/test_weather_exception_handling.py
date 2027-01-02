@@ -43,23 +43,23 @@ class TestWeatherExceptionHandling:
             except (urllib.error.URLError, HTTPException, TimeoutError, ValueError) as _e:
                 _ = _e  # 该分支本就不捕获 RuntimeError，异常会继续外抛由 pytest.raises 接住
 
-    def test_geocode_nominatim_with_url_error(self):
-        """验证 _geocode_nominatim 在 URLError 时返回 None。"""
-        from src.tools.weather import _geocode_nominatim
-
-        # 使用不存在的城市名，确保不会返回真实结果
-        with patch("src.tools.weather.ssrf_safe_get") as mock_get:
-            mock_get.side_effect = urllib.error.URLError("Network error")
-            result = _geocode_nominatim("NonExistentCityXYZ123", timeout=5)
-            assert result is None
-
-    def test_geocode_open_meteo_with_url_error(self):
-        """验证 _geocode_open_meteo 在 URLError 时返回 None。"""
-        from src.tools.weather import _geocode_open_meteo
+    def test_geocode_datav_with_url_error(self):
+        """验证 _geocode_datav 在 URLError 时返回 None。"""
+        from src.tools.weather import _geocode_datav
 
         with patch("src.tools.weather._http_get") as mock_get:
             mock_get.side_effect = urllib.error.URLError("Network error")
-            result = _geocode_open_meteo("Test City", timeout=5)
+            result = _geocode_datav("NonExistentCityXYZ123", timeout=5)
+            assert result is None
+
+    def test_geocode_amap_with_url_error(self):
+        """验证 _geocode_amap 在 URLError 时返回 None。"""
+        from src.tools.weather import _geocode_amap
+
+        with patch("src.tools.weather._get_amap_key", return_value="demo-key"), \
+             patch("src.tools.weather._http_get") as mock_get:
+            mock_get.side_effect = urllib.error.URLError("Network error")
+            result = _geocode_amap("Test City", timeout=5)
             assert result is None
 
     def test_fetch_forecast_with_url_error(self):

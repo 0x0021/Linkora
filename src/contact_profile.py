@@ -217,7 +217,7 @@ def normalize_dws_profile(data: object) -> ContactProfile:
     if not isinstance(profile, dict):
         return ContactProfile()
 
-    # 办公地点：部门全路径优先，附组织名；区域标签（如「珞石北京」）补充在括号内
+    # 办公地点：部门全路径优先，附组织名；区域标签（如「某中心北京」）补充在括号内
     location_parts: list[str] = []
     depts = profile.get("depts")
     if isinstance(depts, list):

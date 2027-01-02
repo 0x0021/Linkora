@@ -526,10 +526,28 @@ _TERMINAL_PUNCT = "。！？!?…"
 # 回复以表情收尾是正常且常见的（"……就行。[抱拳]"），不应被当成"没有句末标点"。
 _RE_TRAILING_EMOJI = _re.compile(r"(?:\s*\[[^\[\]]{1,10}\])+$")
 
+# 其它天然不以句末标点收尾的结构：闭合标签（<card>、</card>）、代码围栏、表格行。
+# 不剥掉就会被判"无句末标点"→ 触发续写器把标记当未完句，凭空编内容拼在标记后面
+# （2026-09-02 "[抱拳]" 事故；2027-01-02 "</card>好的，请给我需要补全的内容。" 事故）。
+_RE_STRUCTURAL_TAIL = _re.compile(
+    r"(?:</[A-Za-z][^>]*>|```|(?:^|\n)\s*\|[^\n]*\|)\s*$"
+)
+
 
 def _strip_trailing_emoji(text: str) -> str:
     """剥掉结尾连续的表情占位符，返回用于判断"是否收尾"的正文。"""
     return _RE_TRAILING_EMOJI.sub("", text.rstrip()).rstrip()
+
+
+def _strip_structured_tail(text: str) -> str:
+    """剥掉结尾所有合法的结构化收尾（表情/闭合标签/代码围栏/表格行）。"""
+    s = text.rstrip()
+    while True:
+        prev = s
+        s = _RE_TRAILING_EMOJI.sub("", s).rstrip()
+        s = _RE_STRUCTURAL_TAIL.sub("", s).rstrip()
+        if s == prev:
+            return s
 
 
 def _split_sentences(text: str) -> "list[str]":
@@ -558,7 +576,7 @@ def _segment_is_incomplete(seg: str) -> bool:
 def _is_reply_incomplete(text: str) -> bool:
     """返回 True 表示回复很可能被截断 / 未正常收尾。
 
-    关键修复（2026-07-28 坤哥反馈）：之前只检查**最后一句话**，导致
+    关键修复（2026-07-28 用户反馈）：之前只检查**最后一句话**，导致
     "……申请预算及。建议协助评估走正规采购渠道。" 这种「中间句截断、末尾句完整」
     的半截话被漏判（只看末尾句号就判"完整"）。现改为**扫描整段所有句子**，
     任意一句以连接词/逗号收尾即判不完整。
@@ -580,11 +598,10 @@ def _is_reply_incomplete(text: str) -> bool:
         if _segment_is_incomplete(seg):
             return True
     # 3) 整条无句末标点 + 篇幅足够 + 非列表/冒号收尾。
-    #    注意：先剥掉尾部表情占位符（[抱拳] 等）——以表情收尾是正常收尾，
-    #    否则末字符是 "]" 会被误判成被截断，进而触发续写补全往回复末尾编内容
-    #    （2026-09-02 事故：结尾 "[抱拳]" 被判截断，续写器凭空编出
-    #     "明白了，我这就去…" 这种冒充对方口吻的话拼进对外回复）。
-    body = _strip_trailing_emoji(s)
+    #    先剥掉尾部合法结构化收尾（表情占位符、</card> 等闭合标签、代码围栏、
+    #    表格行）——这些天然不以句号结尾，误判成截断会让续写器把标记当未完句，
+    #    凭空编内容拼在标记后面（2026-09-02 "[抱拳]"、2027-01-02 "</card>" 事故）。
+    body = _strip_structured_tail(s)
     if not body:
         return False
     if body[-1] not in _TERMINAL_PUNCT and len(body) >= 30 and body[-1] not in "：:、":

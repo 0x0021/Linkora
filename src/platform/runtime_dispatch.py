@@ -11,7 +11,8 @@ import sqlite3
 import time
 
 from src.poller_utils import is_read_receipt_content
-from src.im_adapter.errors import IMAdapterError
+from src.im_adapter.errors import IMAdapterError, IMAdapterNonRetryableError
+from src.dws_adapter.aicard import should_use_aicard
 from src.self_identity import (
     collect_self_ids,
     collect_self_names,
@@ -45,6 +46,46 @@ _RATE_LIMIT_HINTS = ("rate limit", "ratelimit", "429", "rate_limit",
 
 class ReplyDispatchMixin(EngineMixinBase):
     """运行时：dispatch 相关方法（从 runtime.py 抽离，零行为变更）。"""
+    def _aicard_auto_enabled(self) -> bool:
+        """配置开关：结构化长回复自动升级为 AI 卡片（默认开）。"""
+        poller_cfg = getattr(getattr(self, "config", None), "poller", None)
+        return bool(getattr(poller_cfg, "aicard_auto_enabled", True))
+
+    def _try_send_aicard(self, *, reply_title: str, filtered: str,
+                         conversation_id: str = "", open_dingtalk_id: str = "",
+                         reference_open_message_id: str = "") -> object | None:
+        """内容适合时改发 AI 卡片；返回发送结果，或 None 表示继续走原文本通道。
+
+        仅钉钉适配器（``supports_aicard is True``）。创建被明确拒绝时回退文本；
+        结果未知（超时等）按已发送记账、不重发，避免重复消息。
+        """
+        if not self._aicard_auto_enabled():
+            return None
+        if getattr(self.dws, "supports_aicard", False) is not True:
+            return None
+        if not (conversation_id or open_dingtalk_id):
+            return None
+        if not should_use_aicard(filtered):
+            return None
+        if len(filtered) > self._reply_shard_limit():
+            return None  # 超长走分片文本通道（卡片正文同样有长度上限）
+        try:
+            result = self.dws.chat_message_send_aicard(
+                conversation_id=conversation_id or None,
+                open_dingtalk_id=None if conversation_id else open_dingtalk_id,
+                title=reply_title, text=filtered,
+                reference_open_message_id=reference_open_message_id or None,
+            )
+            logger.info("[发送] 结构化长回复改用 AI 卡片: %s",
+                        conversation_id or open_dingtalk_id)
+            return result if isinstance(result, dict) else {"result": {"aicard": True}}
+        except (IMAdapterNonRetryableError, ValueError) as e:
+            logger.warning("[发送] AI 卡片明确创建失败，回退文本通道: %s", e)
+            return None
+        except IMAdapterError as e:
+            logger.error("[发送] AI 卡片发送结果未知，不重发文本: %s", e)
+            return {"result": {"deliveryUnknown": True}}
+
     def _dispatch_reply_send(self, message: Message, reply_title: str,
                              filtered: str, reply_uuid: str) -> tuple[bool, object]:
         """按会话类型分发实际 DWS 发送。返回 (是否已发出, DWS 返回值)。
@@ -60,12 +101,23 @@ class ReplyDispatchMixin(EngineMixinBase):
             return True, voice_result
         if message.chat_type == "group":
             logger.info("[发送] 群聊回复: group=%s, text=%s", message.chat_id, filtered[:50])
+            _thread_id = getattr(message, "thread_id", "") or ""
+            # AI 卡片：结构化长回复优先以 A2UI 卡片发出（顺带引用被回复的原消息）。
+            # 话题内回复不卡片化——卡片没有回到 thread 的通道，会掉回主群流。
+            if not _thread_id:
+                card_result = self._try_send_aicard(
+                    reply_title=reply_title, filtered=filtered,
+                    conversation_id=message.chat_id,
+                    reference_open_message_id=message.msg_id or "",
+                )
+                if card_result is not None:
+                    logger.info("[发送] 群聊卡片 DWS 返回: %s", card_result)
+                    return True, card_result
             # === 话题(Thread)内回复 ===
             # 入站消息带 openConvThreadId 说明它位于某个话题下（dws 消息对象字段，
             # 见 poller_core_parse._raw_to_message）。此时回复必须回到**同一话题**，
             # 否则会被甩到主群流、话题上下文被打断。dws v1.0.63 起支持
             # ``chat thread reply``；早于该版本 dws 无此命令，故按能力位判断。
-            _thread_id = getattr(message, "thread_id", "") or ""
             if _thread_id and getattr(self.dws, "supports_native_quote_reply", False):
                 try:
                     logger.info("[发送] 尝试话题回复: thread_id=%s", _thread_id[:24])
@@ -246,6 +298,7 @@ class ReplyDispatchMixin(EngineMixinBase):
             reply_title=reply_title,
             filtered=filtered,
             reply_uuid=reply_uuid,
+            aicard_open_dingtalk_id=peer_oid,
         )
 
         # === 结构性护栏：单聊优先按入站会话 ID 直通 ===

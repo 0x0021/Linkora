@@ -18,12 +18,17 @@ from src.tools.weather import (
     _build_markdown,
     _fmt_time,
     _geocode,
-    _geocode_nominatim,
-    _geocode_open_meteo,
+    _geocode_datav,
+    _geocode_amap,
+    _gcj02_to_wgs84,
+    _norm_region,
+    _match_datav_area,
     _compose_display_name,
     _extract_location_from_query,
     _relaxed_location_candidates,
-    _nominatim_score,
+    _fetch_nmc_forecast,
+    _nmc_weather_code,
+    _nmc_power_to_kmh,
     WMO_CODES,
 )
 
@@ -514,115 +519,111 @@ class TestGeocode:
         # admin1 与 name 完全相同，不重复括号
         assert _compose_display_name(geo, "北京") == "北京"
 
-    def test_open_meteo_geocode_parses_admin_levels(self):
-        # 验证 Open-Meteo 地理编码兜底能下钻 admin1~4
-        payload = {
-            "results": [{
-                "name": "西湖区", "latitude": 30.25, "longitude": 120.13,
-                "admin1": "浙江省", "admin2": "杭州市", "admin3": "西湖区",
-                "admin4": "西溪街道", "country": "中国",
-            }]
-        }
+    def test_norm_region(self):
+        assert _norm_region("北京市") == "北京"
+        assert _norm_region("内蒙古自治区") == "内蒙古"
+        assert _norm_region("西湖区") == "西湖"
+        assert _norm_region("") == ""
 
-        class _FakeResp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return payload
-
-        with mock.patch("src.tools.weather._http_get", return_value=_FakeResp()):
-            geo = _geocode_open_meteo("杭州西湖区", 10)
-        assert geo["name"] == "西湖区"
-        assert geo["admin4"] == "西溪街道"
-        assert geo["latitude"] == 30.25
-
-    def test_geocode_prefers_nominatim(self):
-        # Nominatim 返回街道级 -> 应被优先采用；Open-Meteo 不应被调用
-        nominatim_payload = [{
-            "lat": "30.2741", "lon": "120.1551",
-            "display_name": "文三路, 西湖区, 杭州市, 浙江省, 中国",
-            "address": {
-                "road": "文三路", "city_district": "西湖区",
-                "city": "杭州市", "state": "浙江省", "country": "中国",
-            },
-        }]
-
-        class _NominatimResp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return nominatim_payload
-
-        calls = []
-
-        def _fake_get(url, headers=None, timeout=None, **kwargs):
-            calls.append(url)
-            return _NominatimResp()
-
-        with mock.patch("src.tools.weather.ssrf_safe_get", side_effect=_fake_get):
-            geo = _geocode("杭州市西湖区文三路", 10)
-        assert geo["source"] == "nominatim"
-        assert geo["name"] == "文三路"
-        assert geo["admin3"] == "西湖区"
-        assert geo["latitude"] == 30.2741
-        # 未回落到 Open-Meteo 地理编码
-        assert not any(
-            c.startswith("https://geocoding-api.open-meteo.com")
-            for c in calls
-        )
-
-    def test_geocode_nominatim_limits_to_cn(self):
-        # 请求必须带 countrycodes=cn，排除海外同名地点
-        class _R:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return []
-
-        captured = {}
-
-        def _fake_get(url, headers=None, timeout=None, **kwargs):
-            captured["url"] = url
-            return _R()
-
-        with mock.patch("src.tools.weather.ssrf_safe_get", side_effect=_fake_get):
-            _geocode_nominatim("Springfield", 10)
-        assert "countrycodes=cn" in captured["url"]
-
-    def test_geocode_nominatim_picks_highest_importance(self):
-        # 多候选时按 importance 降序取最相关，而非首个/邻近路名
-        payload = [
-            {
-                "lat": "30.100", "lon": "120.100", "importance": "0.1",
-                "address": {
-                    "road": "某小路", "city": "杭州市",
-                    "state": "浙江省", "country": "中国",
-                },
-            },
-            {
-                "lat": "30.2741", "lon": "120.1551", "importance": "0.9",
-                "address": {
-                    "road": "文三路", "city_district": "西湖区",
-                    "city": "杭州市", "state": "浙江省", "country": "中国",
-                },
-            },
+    def test_match_datav_area_prefers_exact_then_longest(self):
+        areas = [
+            {"name": "杭州市", "adcode": 330100},
+            {"name": "西湖区", "adcode": 330106},
+            {"name": "拱墅区", "adcode": 330105},
         ]
+        assert _match_datav_area(areas, "杭州市")["adcode"] == 330100
+        assert _match_datav_area(areas, "杭州西湖区文三路")["adcode"] == 330106
+        assert _match_datav_area(areas, " nonexistent ") is None
 
+    def test_gcj02_to_wgs84_shifts_coordinates(self):
+        # 北京 GCJ-02 (116.405285, 39.904989) -> WGS-84 约 (116.3972, 39.9075)
+        lat, lon = _gcj02_to_wgs84(39.904989, 116.405285)
+        assert abs(lon - 116.3972) < 0.01
+        assert abs(lat - 39.9075) < 0.01
+
+    def test_datav_municipality_drills_to_district(self):
+        areas = {
+            "100000_full": [{"name": "北京市", "adcode": 110000, "level": "province",
+                             "center": [116.405285, 39.904989]}],
+            "110000_full": [{"name": "海淀区", "adcode": 110108, "level": "district",
+                             "center": [116.286968, 39.959331]}],
+        }
+        with mock.patch("src.tools.weather._load_datav_areas", side_effect=lambda k, t: areas[k]):
+            geo = _geocode_datav("北京市海淀区", 10)
+        assert geo["source"] == "datav"
+        assert geo["name"] == "海淀区"
+        assert geo["admin1"] == "北京市"
+        assert geo["admin3"] == "海淀区"
+        assert geo["feature_type"] == "district"
+        assert abs(geo["latitude"] - 39.9548) < 0.01
+
+    def test_datav_province_city_district_drill(self):
+        areas = {
+            "100000_full": [{"name": "浙江省", "adcode": 330000, "level": "province",
+                             "center": [120.1551, 30.2741]}],
+            "330000_full": [{"name": "杭州市", "adcode": 330100, "level": "city",
+                             "center": [120.1551, 30.2741]}],
+            "330100_full": [{"name": "西湖区", "adcode": 330106, "level": "district",
+                             "center": [120.1427, 30.2752]}],
+        }
+        with mock.patch("src.tools.weather._load_datav_areas", side_effect=lambda k, t: areas[k]):
+            geo = _geocode_datav("浙江省杭州市西湖区", 10)
+        assert geo["name"] == "西湖区"
+        assert geo["admin1"] == "浙江省"
+        assert geo["admin2"] == "杭州市"
+        assert geo["admin3"] == "西湖区"
+        assert geo["latitude"] == pytest.approx(_gcj02_to_wgs84(30.2752, 120.1427)[0])
+
+    def test_datav_city_without_province_uses_national_index(self):
+        areas = {
+            "100000_full": [{"name": "河北省", "adcode": 130000, "level": "province",
+                             "center": [114.502461, 38.045474]}],
+            "130000_full": [{"name": "廊坊市", "adcode": 131000, "level": "city",
+                             "center": [116.6985, 39.5228],
+                             "parent": {"adcode": 130000}}],
+        }
+        with mock.patch("src.tools.weather._load_datav_areas", side_effect=lambda k, t: areas[k]), \
+             mock.patch("src.tools.weather._load_datav_city_index",
+                        return_value=areas["130000_full"]):
+            geo = _geocode_datav("廊坊市", 10)
+        assert geo["name"] == "廊坊市"
+        assert geo["admin1"] == "河北省"
+        assert geo["admin2"] == "廊坊市"
+        assert geo["source"] == "datav"
+
+    def test_geocode_prefers_amap_when_key_configured(self):
         class _R:
             def raise_for_status(self):
                 pass
 
             def json(self):
-                return payload
+                return {"geocodes": [{
+                    "location": "120.155100,30.274100",
+                    "province": "浙江省", "city": "杭州市", "district": "西湖区",
+                    "street": "文三路", "number": "88", "level": "门牌号",
+                }]}
 
-        with mock.patch("src.tools.weather.ssrf_safe_get", return_value=_R()):
-            geo = _geocode_nominatim("杭州文三路", 10)
-        # 应选 importance=0.9 的文三路，而非 importance=0.1 的某小路
-        assert geo["name"] == "文三路"
-        assert geo["latitude"] == 30.2741
+        with mock.patch("src.tools.weather._get_amap_key", return_value="demo-key"), \
+             mock.patch("src.tools.weather._http_get", return_value=_R()), \
+             mock.patch("src.tools.weather._geocode_datav") as datav_mock:
+            geo = _geocode("杭州市西湖区文三路88号", 10)
+        assert geo["source"] == "amap"
+        assert geo["name"] == "文三路88"
+        assert geo["admin3"] == "西湖区"
+        datav_mock.assert_not_called()
+
+    def test_amap_skipped_without_key(self):
+        with mock.patch("src.tools.weather._get_amap_key", return_value=""), \
+             mock.patch("src.tools.weather._http_get") as http_mock:
+            assert _geocode_amap("北京", 10) is None
+        http_mock.assert_not_called()
+
+    def test_no_openstreetmap_in_weather_source(self):
+        from pathlib import Path
+        src = Path("src/tools/weather.py").read_text(encoding="utf-8")
+        assert "openstreetmap.org" not in src
+        assert "nominatim.openstreetmap.org" not in src
+        assert "geo.datav.aliyun.com" in src
 
 
 # ── WMO_CODES 常量完整性 ─────────────────────────────────────
@@ -661,9 +662,9 @@ class TestExtractLocation:
         assert _extract_location_from_query("   ") == ""
 
 
-# ── Nominatim 细粒度（楼栋/街道优先 + 门牌号 + 回退） ────────
+# ── 国内地理编码回退与中央气象台预报兜底 ────────────────────
 
-class TestNominatimFineGrained:
+class TestDomesticGeocodeAndNmc:
     def _resp(self, payload):
         class _R:
             def raise_for_status(self):
@@ -673,69 +674,95 @@ class TestNominatimFineGrained:
                 return payload
         return _R()
 
-    def test_building_name_and_house_number(self):
-        # 楼栋 POI：用专有名称，道路带门牌号；详细 query 时 building 优先于 city
-        payload = [
-            {"lat": "31.2336", "lon": "121.5055", "importance": "0.510",
-             "type": "commercial", "addresstype": "building", "name": "上海中心大厦",
-             "address": {"road": "银城中路", "house_number": "501",
-                         "building": "上海中心大厦", "city": "浦东新区", "state": "上海市"}},
-            {"lat": "31.2304", "lon": "121.4737", "importance": "0.753",
-             "type": "city", "addresstype": "city", "name": "上海市",
-             "address": {"city": "上海市", "state": "上海市"}},
-        ]
-        with mock.patch("src.tools.weather.ssrf_safe_get", return_value=self._resp(payload)):
-            geo = _geocode_nominatim("上海中心大厦", 10)
-        assert geo["name"] == "上海中心大厦"
-        assert geo["feature_type"] == "building"
-        assert geo["latitude"] == 31.2336
-
-    def test_road_with_house_number(self):
-        # 道路结果带门牌号：展示名应为『文三路88号』
-        payload = [{
-            "lat": "30.2741", "lon": "120.1551", "importance": "0.3",
-            "type": "secondary", "addresstype": "road", "name": "文三路",
-            "address": {"road": "文三路", "house_number": "88",
-                        "city_district": "西湖区", "city": "杭州市", "state": "浙江省"},
-        }]
-        with mock.patch("src.tools.weather.ssrf_safe_get", return_value=self._resp(payload)):
-            geo = _geocode_nominatim("文三路88号", 10)
-        assert geo["name"] == "文三路88号"
-
-    def test_relaxed_fallback_to_city(self):
-        # 详细楼栋名在 OSM 缺数据（n=0）：逐级回退到城市，而非整条失败
-        calls = []
-
-        def _fake_get(url, headers=None, timeout=None, **kwargs):
-            calls.append(url)
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("q", [""])[0]
-            # 精确查询返回空，城市回退返回结果
-            if q == "北京国贸三期":
-                return self._resp([])
-            return self._resp([{"lat": "39.9042", "lon": "116.4074",
-                                 "importance": "0.796", "type": "city",
-                                 "addresstype": "city", "name": "北京市",
-                                 "address": {"city": "北京市", "state": "北京市"}}])
-
-        with mock.patch("src.tools.weather.ssrf_safe_get", side_effect=_fake_get):
-            geo = _geocode_nominatim("北京国贸三期", 10)
-        assert geo["name"] == "北京市"
-        # 触发了回退候选请求（北京国贸 / 北京国 / 北京）
-        assert any("q=%E5%8C%97%E4%BA%AC" in c for c in calls)
-
-    def test_score_prefers_building_for_detailed_query(self):
-        city = {"importance": "0.9", "addresstype": "city", "address": {}}
-        bldg = {"importance": "0.5", "addresstype": "building",
-                "address": {"building": "X"}}
-        # 详细 query：楼栋分数高
-        assert _nominatim_score(bldg, "北京国贸三期") > _nominatim_score(city, "北京国贸三期")
-        # 纯城市 query：按 importance，不被 specificity 干扰
-        assert _nominatim_score(city, "北京") > _nominatim_score(bldg, "北京")
-
     def test_relaxed_candidates(self):
         assert _relaxed_location_candidates("北京国贸三期") == ["北京国贸", "北京国"]
         assert _relaxed_location_candidates("杭州市西湖区文三路") == [
             "杭州市西湖区文", "杭州市西湖区", "杭州市西"]
+
+    def test_amap_relaxed_fallback_to_city(self):
+        calls = []
+
+        def _fake_get(url, timeout=None, **kwargs):
+            calls.append(url)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("address", [""])[0]
+            if q == "北京国贸三期":
+                return self._resp({"geocodes": []})
+            return self._resp({"geocodes": [{
+                "location": "116.4074,39.9042", "province": "北京市",
+                "city": [], "district": "朝阳区", "level": "城市",
+            }]})
+
+        with mock.patch("src.tools.weather._get_amap_key", return_value="demo-key"), \
+             mock.patch("src.tools.weather._http_get", side_effect=_fake_get):
+            geo = _geocode_amap("北京国贸三期", 10)
+        assert geo["name"] == "朝阳区"
+        assert geo["source"] == "amap"
+        assert len(calls) > 1  # 触发了逐级回退
+
+    def test_nmc_weather_code_and_power(self):
+        assert _nmc_weather_code("晴") == 0
+        assert _nmc_weather_code("多云") == 2
+        assert _nmc_weather_code("雷阵雨") == 95
+        assert _nmc_weather_code("9999") == -1
+        assert _nmc_power_to_kmh("微风") == 5
+        assert _nmc_power_to_kmh("4-5级") == 50  # 区间取上限风力
+        assert _nmc_power_to_kmh("9999") is None
+
+    def test_nmc_forecast_fallback_maps_to_open_meteo_shape(self):
+        geo = {"admin1": "北京市", "admin2": "", "admin3": "海淀区", "name": "海淀区"}
+        payloads = {
+            "/province": [{"code": "ABJ", "name": "北京市"}],
+            "/province/ABJ": [{"code": "fElIR", "province": "北京市", "city": "海淀"}],
+            "/weather?stationid=fElIR": {"data": {
+                "real": {"weather": {"temperature": "1.8", "feelst": "-1.4",
+                                     "humidity": "27.0", "info": "晴"},
+                         "wind": {"power": "微风", "speed": 1.5}},
+                "predict": {"detail": [{
+                    "date": "2027-01-03",
+                    "day": {"weather": {"info": "晴", "temperature": "6"},
+                            "wind": {"power": "西北风"}},
+                    "night": {"weather": {"info": "多云", "temperature": "-5"},
+                              "wind": {"power": "微风"}},
+                    "precipitation": 0.0,
+                }]},
+            }},
+        }
+
+        def _fake_get(path, timeout, ttl):
+            return payloads[path]
+
+        with mock.patch("src.tools.weather._nmc_get_json", side_effect=_fake_get):
+            fc = _fetch_nmc_forecast(geo, 3, 10)
+        assert fc["source"] == "nmc.cn"
+        assert fc["daily"]["time"] == ["2027-01-03"]
+        assert fc["daily"]["weather_code"] == [0]
+        assert fc["daily"]["temperature_2m_max"] == [6.0]
+        assert fc["daily"]["temperature_2m_min"] == [-5.0]
+        assert fc["current"]["temperature_2m"] == 1.8
+        assert fc["current"]["apparent_temperature"] == -1.4
+        assert fc["current"]["relative_humidity_2m"] == 27.0
+
+    def test_execute_falls_back_to_nmc_when_open_meteo_down(self):
+        from src.tools.weather import WeatherTool
+        fc = {"source": "nmc.cn",
+              "daily": {"time": ["2027-01-03"], "weather_code": [0],
+                        "temperature_2m_max": [6.0], "temperature_2m_min": [-5.0],
+                        "precipitation_sum": [0.0], "wind_speed_10m_max": [5.0]},
+              "current": {"temperature_2m": 1.8, "apparent_temperature": -1.4,
+                          "relative_humidity_2m": 27.0, "weather_code": 0,
+                          "wind_speed_10m": 5.0},
+              "hourly": None}
+        geo = {"name": "海淀区", "admin1": "北京市", "admin2": "", "admin3": "海淀区",
+               "latitude": 39.9548, "longitude": 116.3042, "source": "datav",
+               "feature_type": "district"}
+        with mock.patch("src.tools.weather._geocode", return_value=geo), \
+             mock.patch("src.tools.weather._fetch_forecast", return_value=None), \
+             mock.patch("src.tools.weather._fetch_nmc_forecast", return_value=fc):
+            r = WeatherTool().execute({"location": "北京市海淀区", "query": "明天天气"})
+        assert r["source"] == "nmc.cn"
+        assert r["days"][0]["temp_max"] == "6.0°C"
+        assert r["days"][0]["temp_min"] == "-5.0°C"
+        assert r["current"]["temperature"] == "1.8°C"
 
 
 # ── execute 直接坐标 ────────────────────────────────────────

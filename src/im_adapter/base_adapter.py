@@ -61,6 +61,11 @@ class BaseIMAdapter(_CLIEngine, abc.ABC):
     # 单聊优先按会话 ID 发送可物理杜绝「peer_oid 被污染 → 回复投进自己窗口」。
     supports_conversation_id_send: bool = False
 
+    # 是否支持 AI 卡片（钉钉 A2UI：chat_message_send_aicard）。仅钉钉 dws 实现；
+    # 调用方据此决定能否把结构化长回复升级为卡片、以及 SendMessageTool 的
+    # msg_type=card 是否可用（不可用则降级为普通 markdown 文本）。
+    supports_aicard: bool = False
+
     # ==================================================================
     # 会话归一化的平台差异注入点（P1-5）
     # ==================================================================

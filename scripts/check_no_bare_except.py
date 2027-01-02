@@ -50,7 +50,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # 639（draft_repo 收窄 except Exception 为 sqlite3.Error）→
 # 638（engine_mixins_base 收窄 playwright 探测为 (ImportError, ValueError)）；
 # 636（审批转交重构：新增代码全部用具体异常元组，净减 2）。
-BARE_EXCEPT_BASELINE = 636
+BARE_EXCEPT_BASELINE = 635
 
 # 静默吞噬基线（SILENT 类：既无日志、也无 re-raise）。
 # 单独设基线的理由：``BARE_EXCEPT_BASELINE`` 只锁「宽异常总数不增」，但总数持平

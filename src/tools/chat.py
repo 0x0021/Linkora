@@ -6,6 +6,7 @@ import uuid as uuid_mod
 from datetime import datetime, timedelta
 
 from src.dws_adapter import DwsAdapter
+from src.im_adapter.errors import IMAdapterError, IMAdapterNonRetryableError
 from src.memory.platform_context import get_current_platform
 from src.tools.base import BaseTool
 from src.tools.media import is_allowed_local_path
@@ -17,13 +18,17 @@ class SendMessageTool(BaseTool):
     name = "send_message"
     display_name = "发送消息"
     platforms = ["dingtalk"]
-    short_description = "向指定会话发送消息，支持文本/Markdown、图片、文件、音频、视频，可@成员"
+    short_description = "向指定会话发送消息，支持文本/Markdown、AI 卡片、图片、文件、音频、视频，可@成员"
     description = (
         "向指定会话（群聊或单聊）发送消息。支持多种消息格式，由你根据场景自行选择：\n"
         "• text（默认）：普通对话回复、问答、提醒。text 支持 Markdown（标题、**加粗**、列表、链接、表格），\n"
         "  且配合 --title 会渲染成「markdown 卡片」（标题栏 + 渲染后的正文）。天气、日程、列表等结构化数据\n"
         "  建议用 text + 一个有意义的 title + Markdown 正文，呈现为卡片比纯文本更易读。\n"
-        "• image：发送图片，必须提供已上传的 media_id（或传本地 file_path 由工具自动上传后取得）。\n"
+        "• card：AI 卡片（钉钉 AICard，支持标题 + Markdown，渲染更醒目）。适合内容已经整理成型的\n"
+        "  结构化消息——会议纪要、待办清单、周报/日报、检查清单、数据汇总等；与 text 同样传 text\n"
+        "  （Markdown 正文）和可选 title。日常简短对话不要用 card，普通回复仍用 text。\n"
+        "• image：有已上传的 media_id 时传 media_id；传本地 file_path 时因 dws 已下线媒体上传，"
+        "会自动以文件消息发送（非图片气泡）。\n"
         "  适用于图表截图、二维码、图片素材等。\n"
         "• file：发送本地文档/表格/附件（pdf、xlsx、docx 等）。\n"
         "• audio：发送本地语音/录音文件（mp3、wav 等）。\n"
@@ -32,7 +37,7 @@ class SendMessageTool(BaseTool):
         "那是用户此前发来的真实文件（已自动存到本地），对方要求再发/转发该文件时，"
         "直接把该绝对路径填进 file_path 即可（仅 data/ 与 /tmp 下允许）。\n"
         "群聊可用 at_all=true（内容会自动补入 <@all>）或 at_open_dingtalk_ids='id1,id2' 指定@某人。\n"
-        "选型原则：不确定时默认 text；有明确附件/媒体需求时选对应富媒体类型；图片优先用 media_id。\n"
+        "选型原则：不确定时默认 text；有明确附件/媒体需求时选对应富媒体类型；图片有 media_id 优先用它，否则传 file_path。\n"
         "当用户让你发消息、发文件、发图片、发语音、发视频、@某人 时使用。"
     )
     intent_keywords: list[str] = []  # 基础工具，始终包含
@@ -63,8 +68,8 @@ class SendMessageTool(BaseTool):
             },
             "msg_type": {
                 "type": "string",
-                "enum": ["auto", "text", "markdown", "image", "file", "audio", "video"],
-                "description": "消息格式，默认 auto（程序按内容结构自动判定 text / markdown：短纯文本按 text、含标题/列表/表格/加粗等结构化内容按 markdown）。也可显式指定 text / markdown。image 需 media_id；file/audio/video 需 file_path"
+                "enum": ["auto", "text", "markdown", "card", "image", "file", "audio", "video"],
+                "description": "消息格式，默认 auto（程序按内容结构自动判定 text / markdown：短纯文本按 text、含标题/列表/表格/加粗等结构化内容按 markdown）。也可显式指定 text / markdown / card（AI 卡片，适合结构化长内容；正文与 title 同 text）。image 需 media_id 或 file_path（后者降级文件消息）；file/audio/video 需 file_path"
             },
             "title": {
                 "type": "string",
@@ -72,11 +77,11 @@ class SendMessageTool(BaseTool):
             },
             "media_id": {
                 "type": "string",
-                "description": "图片 media_id（msg_type=image 时使用）。可通过 dws dt_media_upload 上传本地图片取得；也可不填而直接传 file_path 由工具自动上传"
+                "description": "图片 media_id（msg_type=image 时使用）。dws 已下线通用媒体上传，无可用命令取得新 media_id；若不填请传 file_path，发送命令会直接以文件消息发出"
             },
             "file_path": {
                 "type": "string",
-                "description": "本地文件路径（msg_type=image/file/audio/video 时使用）。file/audio/video 由 CLI 自动上传发送；image 不填 media_id 时也会先自动上传"
+                "description": "本地文件路径（msg_type=image/file/audio/video 时使用）。由 CLI 直接上传发送；image 不填 media_id 时以文件消息发出"
             },
             "at_all": {
                 "type": "boolean",
@@ -116,6 +121,39 @@ class SendMessageTool(BaseTool):
         self.self_user_id = self.self_user_ids[0] if self.self_user_ids else ""
         self._send_lock = threading.Lock()
         self._recent_sends: list[tuple[str, float]] = []
+
+    def _send_via_aicard(self, *, chat_type: str, chat_id: str, peer_oid: str,
+                         peer_user_id: str, title: str, text: str,
+                         at_all: bool, at_ids: str | None) -> bool:
+        """尝试以钉钉 AI 卡片（A2UI）发送；返回 True=已走卡片（含结果未知按已发），
+        False=调用方继续走普通文本通道（适配器不支持 / 目标无法映射 / 明确创建失败）。"""
+        fn = getattr(self.dws, "chat_message_send_aicard", None)
+        if not callable(fn):
+            return False
+        if chat_type == "group":
+            conversation_id, open_id = chat_id, None
+        elif peer_oid:
+            conversation_id, open_id = None, peer_oid
+        elif not peer_user_id:
+            # 单聊但只有 chat_id（本身即 openDingTalkId 兜底）
+            conversation_id, open_id = None, chat_id
+        else:
+            # 只有 userId：A2UI 单聊只接受 openDingTalkId，降级文本
+            logger.info("[send_message] msg_type=card 仅有 userId=%s，降级为文本发送", peer_user_id)
+            return False
+        try:
+            fn(conversation_id=conversation_id, open_dingtalk_id=open_id,
+               title=title, text=text, at_all=at_all,
+               at_open_dingtalk_ids=at_ids)
+            return True
+        except (IMAdapterNonRetryableError, ValueError) as e:
+            # 明确未创建（参数/权限/业务拒绝）：降级文本，保证消息不丢
+            logger.warning("[send_message] AI 卡片创建失败，降级为文本发送: %s", e)
+            return False
+        except IMAdapterError as e:
+            # 超时/网络等结果未知：卡片可能已发出，按已发送处理，不重发避免重复
+            logger.error("[send_message] AI 卡片发送结果未知，按已发送处理: %s", e)
+            return True
 
     def execute(self, args: dict) -> str | dict:
         import os
@@ -187,7 +225,7 @@ class SendMessageTool(BaseTool):
             # 安全护栏：仅允许发送 data/ 与 /tmp 下的本地文件，防越权外发系统机密
             if not is_allowed_local_path(file_path):
                 return {"error": f"安全限制：仅允许发送 data/ 与 /tmp 下的文件，拒绝: {file_path}"}
-        else:  # text / markdown
+        else:  # text / markdown / card
             if not text:
                 return {"error": "text 消息需要 text 内容"}
 
@@ -209,7 +247,7 @@ class SendMessageTool(BaseTool):
                     len(text), len(cleaned_text),
                 )
                 text = cleaned_text
-            if msg_type in ("text", "markdown", "auto") and not is_outbound_text(text):
+            if msg_type in ("text", "markdown", "auto", "card") and not is_outbound_text(text):
                 return {"error": "消息内容无实质内容（空壳或占位符），已拦截不发送"}
 
         # 解析目标（群/单聊）
@@ -306,7 +344,13 @@ class SendMessageTool(BaseTool):
         if is_external:
             self.dws._disable_bot_fallback = True
         try:
-            if chat_type == "group":
+            if msg_type == "card" and self._send_via_aicard(
+                chat_type=chat_type, chat_id=chat_id, peer_oid=peer_oid,
+                peer_user_id=peer_user_id, title=title, text=text,
+                at_all=at_all, at_ids=at_ids,
+            ):
+                pass  # 已由 AI 卡片通道发出，跳过下方文本/富媒体发送
+            elif chat_type == "group":
                 self.dws.chat_message_send(
                     group=group, title=title, text=text, uuid=reply_uuid,
                     ai_tag=ai_tag, msg_type=msg_type, media_id=media_id,

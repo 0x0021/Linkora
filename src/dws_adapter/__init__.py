@@ -41,3 +41,6 @@ class DwsAdapter(DwsAdapterBaseMixin, DwsAdapterChatMixin,
     # 单聊也可按入站 openConversationId 直通发送（chat_message_send 的
     # conversation_id kwarg → dws --conversation-id），防止按人发送串会话。
     supports_conversation_id_send = True
+    # AI 卡片（A2UI）：chat_message_send_aicard → dws chat message send-a2ui-card
+    # + update-a2ui-card FINISH。结构化长回复可自动升级为卡片。
+    supports_aicard = True

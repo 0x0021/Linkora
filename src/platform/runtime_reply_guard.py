@@ -370,7 +370,9 @@ class ReplyGuardMixin(EngineMixinBase):
         except Exception as e:
             logger.warning("[分片] 标记续片已处理失败: %s", e)
     def _send_possibly_sharded(self, *, chat_id: str, reply_title: str,
-                               filtered: str, reply_uuid: str, **target) -> object:
+                               filtered: str, reply_uuid: str,
+                               aicard_open_dingtalk_id: str = "",
+                               **target) -> object:
         """按平台长度上限分片后顺序发送，返回**最后一片**的 DWS 返回值。
 
         - 未超限（绝大多数情况）：行为与分片前完全一致，单次调用、原样文本。
@@ -380,9 +382,19 @@ class ReplyGuardMixin(EngineMixinBase):
 
         ``target`` 为发送目标 kwargs（group= / open_dingtalk_id= / user=），
         原样透传给 DwsAdapter.chat_message_send。
+        ``aicard_open_dingtalk_id``：单聊自动卡片化用的对方 openDingTalkId
+        （单聊发送 target 可能是 conversation_id/user，A2UI 只接受 openDingTalkId）。
         """
         self._throttle_reply_send()
         try:
+            # AI 卡片：结构化长内容先试 A2UI 卡片（返回 None 表示不适合/明确失败，走文本）
+            card_result = self._try_send_aicard(
+                reply_title=reply_title, filtered=filtered,
+                conversation_id=target.get("group") or "",
+                open_dingtalk_id=aicard_open_dingtalk_id or target.get("open_dingtalk_id") or "",
+            )
+            if card_result is not None:
+                return card_result
             shards = shard_reply_text(filtered, self._reply_shard_limit())
             if len(shards) <= 1:
                 return self.dws.chat_message_send(

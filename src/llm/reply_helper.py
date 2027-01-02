@@ -13,6 +13,7 @@ from src.llm.reply import (
     _is_reply_incomplete,
     _split_sentences,
     _segment_is_incomplete,
+    _strip_structured_tail,
     enforce_brevity,
 )
 from src.llm.usage_ledger import purpose_scope
@@ -92,6 +93,11 @@ def ensure_complete_reply(
             if not tail_seg:
                 # 整段连一个句末标点都没有：确属被截断的长句，只能整段续写。
                 tail_seg = text.rstrip()
+            # 纯结构化收尾（如 </card>、```、[抱拳]）不是"未完句"：
+            # 喂给续写器会被当成"请补全标记里的内容"，编出元对话追加在标记后。
+            if not _strip_structured_tail(tail_seg):
+                logger.debug("[续写补全] 尾部为结构化收尾，跳过续写")
+                return text
             messages.append({"role": "user", "content": tail_seg})
             with purpose_scope("reply"):
                 resp = client.chat(messages, stream=False, temperature=0.2)

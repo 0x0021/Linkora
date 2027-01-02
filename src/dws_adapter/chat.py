@@ -6,11 +6,15 @@
 
 - ``send-by-bot``（机器人身份发消息）：已覆盖。Linkora 走 ``chat message send``
   （当前用户身份），换机器人身份是**业务语义变更**（消息来源标识不同），非能力补齐。
-- ``send-a2ui-card`` / ``update-a2ui-card``：A2UI 是流式文本卡片（``send-card`` /
-  ``update-card``，本mixin 已实现为 ``chat_message_send_card`` /
-  ``chat_message_update_card``）的组件化继任者，须提供非空 JSON 字符串数组。
-  Linkora 的长内容输出（纪要/审批结论）走纯文本 + ``chat_message_update`` 流式改写即可，
-  无组件化渲染需求。
+- ``send-a2ui-card`` / ``update-a2ui-card``（A2UI / AI 卡片）：**已采纳**（原「无组件化
+  渲染需求」的取舍作废）。两步协议——``send-a2ui-card`` 创建（默认 PROCESSING，返回
+  bizId）→ ``update-a2ui-card --flow-status FINISH`` 提交最终 delta 收尾（附 artifact
+  注解供服务端生成会话摘要）。适配器封装为 ``chat_message_send_aicard``（创建 + 收尾
+  一步到位）/ ``chat_message_update_aicard``；卡片 JSON 构造与适用性判定见
+  ``src/dws_adapter/aicard.py``。接线：SendMessageTool 的 ``msg_type=card``（LLM 主动
+  选）+ 主回复链路对结构化长内容的自动升级（``poller.aicard_auto_enabled``）。
+  与流式文本卡片（``send-card`` / ``update-card``，即 ``chat_message_send_card`` /
+  ``chat_message_update_card``，暂无调用方）是两套协议，勿混用。
 - ``list-mentions``（拉 @我 的消息）/ ``+at-me``：已覆盖。``chat_message_search_advanced``
   带 ``--at-me`` 参数（见该方法），可与时间窗/会话范围组合检索，表达力强于
   ``list-mentions``；且 Linkora 的消息发现主链路是未读会话轮询
@@ -31,12 +35,21 @@
 from __future__ import annotations
 from .dws_mixins_base import DwsAdapterBase
 
+import json
 import logging
 import time
 from datetime import datetime, timedelta
 from typing import Any
 
 from src.dws_adapter.core import DwsError
+from src.dws_adapter.aicard import (
+    build_card_annotations,
+    build_card_finish_messages,
+    build_card_messages,
+    new_surface_id,
+    resolve_title_and_body,
+    to_cli_content,
+)
 from src.im_adapter.errors import IMAdapterError
 from src.im_adapter.markdown_fix import (
     convert_card_markup,
@@ -315,8 +328,8 @@ class DwsAdapterChatMixin(DwsAdapterBase):
         🔴 为什么需要这个方法（2026-11-23 实测）：
         ``chat_message_list_all``（全会话时间窗）的返回**不稳定且会静默截断**——同一窗口
         连续三次分别返回 118 / 68 / 118 条。截断时漏掉的可能正是「本人在同会话里更晚的
-        那条真人回复」，导致「未回复」判定被反转：白艳霞 11-22 09:26 的留言本已被坤哥
-        11-22 11:33「没事」回复过，却因截断漏掉该回复而被误判成未回复 → 误建待办 +
+        那条真人回复」，导致「未回复」判定被反转：某同事 11-22 09:26 的留言本已被本人
+        11-22 11:33 回复过，却因截断漏掉该回复而被误判成未回复 → 误建待办 +
         对外误发「稍后回复」回执。
 
         本方法走单会话接口，实测返回 ``complete=True`` / ``stopReason=source_complete``，
@@ -1274,4 +1287,116 @@ class DwsAdapterChatMixin(DwsAdapterBase):
             "--flow-status", str(flow_status),
         ]
         data = self.run(args, operation="chat_message_update_card", force_no_dry_run=True)
+        return self._get_result(data)
+
+    # === AI 卡片（A2UI）：静态完整卡片，创建 + FINISH 两步 ===
+
+    def chat_message_send_aicard(self, *, group: str | None = None,
+                                 conversation_id: str | None = None,
+                                 open_dingtalk_id: str | None = None,
+                                 title: str = "", text: str = "", summary: str = "",
+                                 at_all: bool = False,
+                                 at_open_dingtalk_ids: str | None = None,
+                                 reference_open_message_id: str | None = None) -> dict:
+        """发送一张静态完整 AI 卡片（A2UI），返回创建响应（含 result.bizId / openTaskId）。
+
+        协议两步（dws 要求，缺一不可）：
+          1. ``chat message send-a2ui-card`` 创建，默认 flowStatus=PROCESSING，返回 bizId；
+          2. ``chat message update-a2ui-card --flow-status FINISH`` 提交最终 delta 收尾，
+             同时把正文组件注解为 artifact（服务端据此生成会话摘要）。
+
+        目标：群聊传 ``conversation_id``（或别名 ``group``），单聊传 ``open_dingtalk_id``
+        （A2UI 单聊不接受 conversation-id / user-id，需调用方解析出 openDingTalkId）。
+        ``text`` 为 markdown 正文；``title`` 为空时不渲染标题栏。``text`` 内的
+        ``<card title="X">…</card>`` 标记会被识别为标题并剥离。
+
+        失败语义：
+          - 创建被 dws 明确拒绝（validation / 权限等）→ 原样抛异常，调用方可降级文本；
+          - 创建响应无 bizId → 抛 ``DwsError``（结果未知，调用方不应补发文本）；
+          - 创建成功但 FINISH 失败 → 卡片已发出，只记 warning，不重试创建。
+        """
+        cid = conversation_id or group
+        if cid:
+            target = ["--conversation-id", cid]
+            is_group = True
+        elif open_dingtalk_id:
+            target = ["--open-dingtalk-id", open_dingtalk_id]
+            is_group = False
+        else:
+            raise ValueError(
+                "chat_message_send_aicard 需要 conversation_id/group 或 open_dingtalk_id"
+            )
+
+        card_title, body = resolve_title_and_body(text, title)
+        if not body:
+            raise ValueError("chat_message_send_aicard 需要非空 text 内容")
+
+        surface_id = new_surface_id()
+        if not summary:
+            flat = " ".join((card_title or body).split())
+            summary = flat[:30] or "AI 卡片"
+
+        args = [
+            "chat", "message", "send-a2ui-card", *target,
+            "--summary", summary,
+            "--content", "-",
+        ]
+        if is_group:
+            if at_all:
+                args.append("--at-all")
+            if at_open_dingtalk_ids:
+                args.extend(["--at-open-dingtalk-ids", at_open_dingtalk_ids])
+        if reference_open_message_id:
+            args.extend(["--reference-open-message-id", reference_open_message_id])
+
+        # 创建没有幂等键：超时/网络失败时重试可能重复建卡，故 retries=0 交由调用方决策
+        data = self.run(
+            args, operation="chat_message_send_aicard",
+            stdin_text=to_cli_content(build_card_messages(card_title, body, surface_id)),
+            retries=0,
+        )
+        result = self._get_result(data)
+        biz_id = result.get("bizId") if isinstance(result, dict) else ""
+        if not biz_id:
+            if getattr(self, "dry_run", False):
+                return data  # dry-run 只预览命令，不产生真实卡片
+            raise DwsError("send-a2ui-card 未返回 bizId，卡片创建结果未知")
+
+        try:
+            self.chat_message_update_aicard(
+                biz_id=str(biz_id),
+                content=to_cli_content(build_card_finish_messages(card_title, body, surface_id)),
+                flow_status="FINISH",
+                a2ui_annotations=build_card_annotations(surface_id),
+            )
+        except (DwsError, ValueError, OSError) as e:
+            # 卡片已创建成功、消息已出现在会话里；FINISH 失败只影响「生成中」态与摘要，
+            # 绝不能重试创建（会发两张卡），也不影响本次返回成功。
+            logger.warning("[DWS] AI 卡片 FINISH 收尾失败（卡片已发出）: %s", e)
+        return data
+
+    def chat_message_update_aicard(self, *, biz_id: str, content: str,
+                                   flow_status: str | int = "FINISH",
+                                   a2ui_annotations: list[dict] | None = None) -> dict:
+        """更新 / 完结已创建的 A2UI 卡片（``dws chat message update-a2ui-card``）。
+
+        ``content`` 为 CLI 期望的 JSON 字符串数组（``aicard.to_cli_content`` 产物）；
+        ``flow_status`` 接受 PROCESSING / INPUTTING / FINISH 等枚举或兼容数字 1-9。
+        """
+        if not biz_id:
+            raise ValueError("update_aicard 需提供 biz_id")
+        if not content:
+            raise ValueError("update_aicard 需提供 content")
+        args = [
+            "chat", "message", "update-a2ui-card",
+            "--biz-id", str(biz_id),
+            "--flow-status", str(flow_status),
+            "--content", content,
+        ]
+        if a2ui_annotations is not None:
+            args.extend([
+                "--a2ui-annotations",
+                json.dumps(a2ui_annotations, ensure_ascii=False),
+            ])
+        data = self.run(args, operation="chat_message_update_aicard")
         return self._get_result(data)

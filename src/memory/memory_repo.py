@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from datetime import datetime
 from typing import Optional, TYPE_CHECKING, cast
 
@@ -48,6 +49,41 @@ def public_memory_topic_key(text: str) -> str:
         if any(kw in t for kw in kws):
             return f"public:{topic}"
     return "public:其他"
+
+
+# 整合摘要的标题形如『【<人名> 的整合记忆】』：迁移/汇总后 chat_id 可能为空，
+# 仍需据此还原记忆对象的人名（而非笼统显示「其他」）。
+_RE_INTEGRATED_NAME = re.compile(r"【(.+?) 的整合记忆】")
+_RE_PUBLIC_TITLE = re.compile(r"^【公共记忆[：:]")
+
+# 对象类型推断的统一 SQL 口径（与 _resolve_memory_object 对齐）：
+# 有会话时以 conversations.chat_type 为准；无会话时按 sender_name / 整合记忆标题判 person。
+_IS_PERSON_SQL = (
+    "(COALESCE(c.chat_type, '') = 'single' OR (c.chat_type IS NULL "
+    "AND (m.scope IS NULL OR m.scope <> 'public') "
+    "AND (COALESCE(m.sender_name, '') <> '' "
+    "OR m.content LIKE '【% 的整合记忆】%')))"
+)
+
+
+def _resolve_memory_object(d: dict) -> tuple[str, str]:
+    """返回 (object_type, object_name)：会话类型优先，缺失时回退人名/整合标题。"""
+    ct = d.get("conv_chat_type")
+    name = (d.get("sender_name") or "").strip()
+    chat_name = (d.get("conv_chat_name") or "").strip()
+    content = (d.get("content") or "").strip()
+    m = _RE_INTEGRATED_NAME.search(content)
+    prefix_name = m.group(1).strip() if m else ""
+    is_public = d.get("scope") == "public" or bool(_RE_PUBLIC_TITLE.match(content))
+    if ct == "single":
+        return "person", name or chat_name or prefix_name
+    if ct == "group":
+        return "group", chat_name or name
+    if is_public:
+        return "other", chat_name
+    if name or prefix_name:
+        return "person", name or prefix_name
+    return "other", chat_name
 
 
 def _recency_weight(created_at_iso: Optional[str]) -> float:
@@ -172,14 +208,15 @@ class MemoryRepo:
                 where.append("(m.scope = 'personal' OR m.scope IS NULL)")
         if object_type and object_type != "all":
             if object_type == "person":
-                where.append("c.chat_type = 'single'")
+                where.append(_IS_PERSON_SQL)
             elif object_type == "group":
                 where.append("c.chat_type = 'group'")
             elif object_type == "other":
-                where.append("(c.chat_type IS NULL OR (c.chat_type <> 'single' AND c.chat_type <> 'group'))")
+                where.append(
+                    f"(NOT ({_IS_PERSON_SQL}) AND (c.chat_type IS NULL OR c.chat_type <> 'group'))")
         if sender:
-            where.append("(m.sender_name LIKE ? OR m.sender_id LIKE ?)")
-            params.extend([f"%{sender}%", f"%{sender}%"])
+            where.append("(m.sender_name LIKE ? OR m.sender_id LIKE ? OR m.content LIKE ?)")
+            params.extend([f"%{sender}%", f"%{sender}%", f"【%{sender}% 的整合记忆】%"])
         if keyword:
             where.append("m.content LIKE ?")
             params.append(f"%{keyword}%")
@@ -194,10 +231,12 @@ class MemoryRepo:
                              offset: int = 0, scope: str = "all") -> list[dict]:
         """按对象类型/具体人/关键词/范围(scope)筛选记忆（支持分页 offset）。
 
-        object_type 通过 chat_id LEFT JOIN conversations 的 chat_type 动态推断：
-        - single -> person（人/单聊）
+        object_type 通过 chat_id LEFT JOIN conversations 的 chat_type 动态推断；
+        无会话关联（chat_id 为空或 conversations 表尚无记录）时，回退按 sender_name /
+        整合记忆标题『【<人名> 的整合记忆】』还原为 person + object_name：
+        - single / 有对象人名 -> person（人/单聊）
         - group  -> group（群）
-        - 其它/无会话 -> other（手动添加或其它类型消息）
+        - 公共记忆 / 确实无对象名 -> other
         无需为 memories 表新增列，历史数据即生即效。
 
         scope: 'all'（全部）/ 'public'（公共记忆）/ 'personal'（个人记忆，含未标注的历史数据）。
@@ -218,14 +257,9 @@ class MemoryRepo:
         result = []
         for row in rows:
             d = dict(row)
-            ct = d.get("conv_chat_type")
-            if ct == "single":
-                obj_type = "person"
-            elif ct == "group":
-                obj_type = "group"
-            else:
-                obj_type = "other"
+            obj_type, obj_name = _resolve_memory_object(d)
             d["object_type"] = obj_type
+            d["object_name"] = obj_name
             d["chat_name"] = d.get("conv_chat_name") or ""
             d.pop("conv_chat_type", None)
             d.pop("conv_chat_name", None)
@@ -255,7 +289,8 @@ class MemoryRepo:
         cur = self.store.conn.cursor()
         cur.execute(
             "SELECT CASE WHEN c.chat_type = 'single' THEN 'person' "
-            "WHEN c.chat_type = 'group' THEN 'group' ELSE 'other' END AS obj_type, "
+            "WHEN c.chat_type = 'group' THEN 'group' "
+            f"WHEN ({_IS_PERSON_SQL}) THEN 'person' ELSE 'other' END AS obj_type, "
             "COUNT(*) AS cnt "
             "FROM memories m LEFT JOIN conversations c ON m.chat_id = c.chat_id "
             "GROUP BY obj_type"
@@ -267,13 +302,19 @@ class MemoryRepo:
             "COUNT(*) AS cnt FROM memories GROUP BY sc"
         )
         scope_counts = {row["sc"]: row["cnt"] for row in cur.fetchall()}
+        # 按对象人名去重（sender_name 为空时从整合标题提取），避免同一 sender_id 下多人混淆
         cur.execute(
-            "SELECT sender_id, sender_name, COUNT(*) AS cnt FROM memories "
-            "WHERE sender_id IS NOT NULL AND sender_id <> '' "
-            "GROUP BY sender_id, sender_name ORDER BY cnt DESC"
+            "SELECT CASE WHEN COALESCE(m.sender_name, '') <> '' THEN m.sender_name "
+            "WHEN instr(m.content, ' 的整合记忆】') > 0 "
+            "THEN substr(m.content, 2, instr(m.content, ' 的整合记忆】') - 2) ELSE '' END AS obj_name, "
+            "MIN(m.sender_id) AS sender_id, COUNT(*) AS cnt FROM memories m "
+            "WHERE (m.scope IS NULL OR m.scope <> 'public') "
+            "AND (COALESCE(m.sender_name, '') <> '' OR m.content LIKE '【% 的整合记忆】%') "
+            "GROUP BY obj_name ORDER BY cnt DESC"
         )
         people = [
-            {"sender_id": row["sender_id"], "sender_name": row["sender_name"], "count": row["cnt"]}
+            {"sender_id": row["sender_id"], "sender_name": row["obj_name"],
+             "object_name": row["obj_name"], "count": row["cnt"]}
             for row in cur.fetchall()
         ]
         return {
@@ -539,14 +580,23 @@ class MemoryRepo:
         )
         return [(r["scope"], r["group_key"]) for r in cur.fetchall()]
 
-    def get_pending_facts(self, scope: str, group_key: str) -> list[str]:
-        """取某组全部 pending 事实内容（按写入顺序）。"""
+    def get_pending_facts_with_meta(self, scope: str, group_key: str) -> list[dict]:
+        """取某组全部 pending 事实及其元数据（sender_name/chat_id，按写入顺序）。
+
+        summary 整合需要沿用它补上摘要行的对象名与会话 ID：add_pending_fact 已落盘
+        这两列，若整合时丢弃，摘要行将永久丢失人名/会话关联（Web 记忆页对象显示「其他」）。
+        """
         cur = self.store.conn.cursor()
         cur.execute(
-            "SELECT content FROM memory_pending WHERE scope = ? AND group_key = ? ORDER BY id",
+            "SELECT content, sender_name, chat_id FROM memory_pending "
+            "WHERE scope = ? AND group_key = ? ORDER BY id",
             (scope, group_key),
         )
-        return [r["content"] for r in cur.fetchall()]
+        return [dict(r) for r in cur.fetchall()]
+
+    def get_pending_facts(self, scope: str, group_key: str) -> list[str]:
+        """取某组全部 pending 事实内容（按写入顺序）。"""
+        return [f["content"] for f in self.get_pending_facts_with_meta(scope, group_key)]
 
     def delete_pending_for(self, scope: str, group_key: str) -> int:
         """删除某组已被整合的 pending 事实（返回删除条数）。"""

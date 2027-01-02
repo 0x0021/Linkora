@@ -901,3 +901,63 @@ class TestCosineSimilarityZeroNorm:
 
         assert pytest.approx(cosine_similarity([1, 0, 0], [0, 1, 0]), abs=1e-6) == 0.0
         assert pytest.approx(cosine_similarity([1, 2, 3], [1, 2, 3]), abs=1e-6) == 1.0
+
+
+class TestMemoryObjectWithoutConversation:
+    """会话表为空 / chat_id 缺失时，个人记忆对象应还原为人名而非「其他」。
+
+    生产事故：迁移脚本与摘要整合写 chat_id='' 且 conversations 表为空，
+    object_type 仅依赖 conversations.chat_type → 209 条记忆全判 other。
+    """
+
+    def _seed(self, store):
+        cur = store.conn.cursor()
+        rows = [
+            ("k-name", "【张三 的整合记忆】\n- 张三偏好简洁", "", "id-shared", "张三", "personal", "migration"),
+            ("k-prefix", "【李四 的整合记忆】\n- 负责审批流程", "", "id-shared", "", "personal", "migration"),
+            ("k-sum", "- 王五提交了返修单", "", "id-wang", "", "personal", "summary"),
+            ("k-public", "【公共记忆：其他】\n- 公司统一安全软件", "", "", "赵六", "public", "summary"),
+            ("k-blank", "手动添加的通用备忘", "", "", "", "personal", "manual"),
+        ]
+        for r in rows:
+            cur.execute(
+                "INSERT INTO memories (key, content, source, chat_id, sender_id, sender_name, "
+                "created_at, scope) VALUES (?,?,?,?,?,?,?,?)",
+                (r[0], r[1], r[6], r[2], r[3], r[4], "2026-12-30", r[5]),
+            )
+        store.conn.commit()
+
+    def test_object_name_fallback(self, tmp_db_path):
+        store = _make_store(tmp_db_path)
+        self._seed(store)
+        by_key = {m["key"]: m for m in store._memory_repo.get_memories_filtered()}
+        assert by_key["k-name"]["object_type"] == "person"
+        assert by_key["k-name"]["object_name"] == "张三"
+        assert by_key["k-prefix"]["object_type"] == "person"
+        assert by_key["k-prefix"]["object_name"] == "李四"
+        assert by_key["k-sum"]["object_type"] == "other"
+        assert by_key["k-sum"]["object_name"] == ""
+        assert by_key["k-public"]["object_type"] == "other"
+        assert by_key["k-blank"]["object_type"] == "other"
+
+    def test_filter_and_facets_match(self, tmp_db_path):
+        store = _make_store(tmp_db_path)
+        self._seed(store)
+        repo = store._memory_repo
+        persons = repo.get_memories_filtered(object_type="person")
+        assert {m["key"] for m in persons} == {"k-name", "k-prefix"}
+        assert repo.count_memories_filtered(object_type="person") == 2
+        assert repo.count_memories_filtered(object_type="other") == 3
+        facets = repo.get_memory_facets()
+        types = {t["value"]: t["count"] for t in facets["object_types"]}
+        assert types == {"person": 2, "group": 0, "other": 3}
+        # 同一 sender_id 下的不同人名应各自独立出现在筛选列表
+        names = {p["object_name"] for p in facets["people"]}
+        assert names == {"张三", "李四"}
+
+    def test_filter_by_person_name_in_title(self, tmp_db_path):
+        store = _make_store(tmp_db_path)
+        self._seed(store)
+        res = store._memory_repo.get_memories_filtered(sender="李四")
+        assert len(res) == 1
+        assert res[0]["key"] == "k-prefix"

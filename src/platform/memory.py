@@ -262,11 +262,12 @@ class MemoryMixin(EngineMixinBase):
                     repo = self.store._memory_repo
                     groups = repo.get_pending_groups()
                     for scope, group_key in groups:
-                        facts = repo.get_pending_facts(scope, group_key)
-                        if max_facts and len(facts) > max_facts:
-                            facts = facts[:max_facts]
-                        if len(facts) < min_facts:
+                        facts_meta = repo.get_pending_facts_with_meta(scope, group_key)
+                        if max_facts and len(facts_meta) > max_facts:
+                            facts_meta = facts_meta[:max_facts]
+                        if len(facts_meta) < min_facts:
                             continue
+                        facts = [f["content"] for f in facts_meta]
                         # 限流/退避：429 期间不轰炸免费额度，pending 留待下轮
                         if th.enabled and not self._bg_throttle.acquire():
                             logger.info("[记忆汇总] 主模型限流退避，跳过本轮剩余合并")
@@ -287,10 +288,14 @@ class MemoryMixin(EngineMixinBase):
                             except Exception as e:
                                 logger.debug("[记忆汇总] embedding 失败（摘要将回填）: %s", e)
                         sender_id = group_key if scope == "personal" else ""
+                        sender_name = (old.get("sender_name") if old else "") or next(
+                            (f["sender_name"] for f in facts_meta if f["sender_name"]), "")
+                        chat_id = (old.get("chat_id") if old else "") or next(
+                            (f["chat_id"] for f in facts_meta if f["chat_id"]), "")
                         repo.upsert_summary(
                             scope=scope, group_key=group_key, content=merged.strip(),
                             embedding=emb, sender_id=sender_id,
-                            sender_name=(old.get("sender_name") or "") if old else "",
+                            sender_name=sender_name, chat_id=chat_id,
                             source="summary",
                         )
                         repo.delete_pending_for(scope, group_key)

@@ -118,6 +118,16 @@ class TestPendingBuffer:
         assert repo.pending_fact_exists(scope="personal", group_key="u1", content="重复事实") is True
         assert repo.pending_fact_exists(scope="personal", group_key="u1", content="别的") is False
 
+    def test_pending_facts_keep_meta(self, store):
+        """汇总调度器需要 pending 的 sender_name/chat_id 才能给摘要补上对象名与会话。"""
+        repo = store._memory_repo
+        repo.add_pending_fact(scope="personal", group_key="u1", content="事实1",
+                              sender_name="某同事", chat_id="cid-1")
+        facts = repo.get_pending_facts_with_meta("personal", "u1")
+        assert facts == [{"content": "事实1", "sender_name": "某同事", "chat_id": "cid-1"}]
+        # 旧接口保持纯文本列表兼容
+        assert repo.get_pending_facts("personal", "u1") == ["事实1"]
+
 
 # ============ embedding 回填 ============
 

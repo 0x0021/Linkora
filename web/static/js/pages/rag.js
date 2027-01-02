@@ -1335,9 +1335,9 @@ async function loadMemoryFacets() {
         const current = sel.value;
         let html = '<option value="">全部</option>';
         (facets.people || []).forEach(p => {
-            const name = p.sender_name || p.sender_id || '未知';
+            const name = p.object_name || p.sender_name || p.sender_id || '未知';
             const label = `${name} (${p.count})`;
-            html += `<option value="${escapeHtml(p.sender_id)}">${escapeHtml(label)}</option>`;
+            html += `<option value="${escapeHtml(name)}">${escapeHtml(label)}</option>`;
         });
         sel.innerHTML = html;
         if (current) sel.value = current;
@@ -1402,13 +1402,13 @@ async function loadMemoryList() {
             const source = escapeHtml(m.source || '-');
             const createdAt = escapeHtml(m.created_at || '-');
             const objType = m.object_type || 'other';
-            // 对象名优先显示真实人名/群名；只有确实没有名字时才回退到“其他”
-            let objName = '';
-            if (objType === 'group') {
-                objName = m.chat_name || m.sender_name || '';
-            } else {
-                // person / other 都优先用 sender_name，其次 chat_name
-                objName = m.sender_name || m.chat_name || '';
+            // 对象名优先用后端还原的 object_name（会话缺失时从 sender_name / 整合标题提取）；
+            // 只有确实没有名字时才回退到“其他”
+            let objName = m.object_name || '';
+            if (!objName) {
+                objName = objType === 'group'
+                    ? (m.chat_name || m.sender_name || '')
+                    : (m.sender_name || m.chat_name || '');
             }
             if (!objName) {
                 objName = '其他';

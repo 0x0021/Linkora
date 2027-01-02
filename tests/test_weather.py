@@ -620,10 +620,14 @@ class TestGeocode:
 
     def test_no_openstreetmap_in_weather_source(self):
         from pathlib import Path
+        from src.tools import weather
+
         src = Path("src/tools/weather.py").read_text(encoding="utf-8")
         assert "openstreetmap.org" not in src
         assert "nominatim.openstreetmap.org" not in src
-        assert "geo.datav.aliyun.com" in src
+        # 直接断言数据源常量，避免对源码文本做 URL 子串匹配
+        assert weather._DATAV_BASE == "https://geo.datav.aliyun.com/areas_v3/bound"
+        assert weather._AMAP_GEO_URL == "https://restapi.amap.com/v3/geocode/geo"
 
 
 # ── WMO_CODES 常量完整性 ─────────────────────────────────────
